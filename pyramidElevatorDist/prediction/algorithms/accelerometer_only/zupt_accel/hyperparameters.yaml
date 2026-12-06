@@ -1,0 +1,28 @@
+# Hyperparameters of this algorithm, loaded when it is built. Each field is
+# documented on pyramidElevatorDist.prediction.algorithms.configTypes.ZuptAccelConfig.
+time_col: timestamp_ms
+ax_col: x
+ay_col: y
+az_col: z
+lowpass_cutoff_hz: 3.0
+active_threshold_m_s2: 0.1
+active_smooth_window: 15
+active_margin_sec: 0.5
+grav_window_sec: 0.5
+grav_stability_max: 1.0
+grav_pre_post_angle_deg: 25.0
+min_segment_samples: 30
+min_displacement_m: 0.4
+max_distance_m: 100.0
+max_ride_drift_deg: 15.0
+max_peak_m_s2: 8.0
+min_active_fraction: 0.04
+quality_score_reject: 6.0
+alpha: 0.08
+min_theoretical_sigma_m: 0.15
+ci_absolute_floor_m: 0.5
+ci_absolute_cap_m: 60.0
+default_fs_hz: 50.0
+input_signal: a_vert
+reconstruct: none
+resample_hz: 50

@@ -246,7 +246,10 @@ def fig_rejection_reasons(df: pd.DataFrame, out_path: Path, title: str) -> None:
         head = r.split("_")[0:3]
         return "_".join(head)[:35]
 
-    counts = rej["reject_reason"].apply(_bucket).value_counts()
+    # Stable sort: ties keep first-appearance order on pandas 2.x and 3.x alike
+    # (plain value_counts() orders ties arbitrarily before pandas 3).
+    counts = (rej["reject_reason"].apply(_bucket).value_counts(sort=False)
+              .sort_values(ascending=False, kind="stable"))
     fig, ax = plt.subplots(figsize=(9, max(4, 0.35 * len(counts))))
     ax.barh(counts.index[::-1], counts.values[::-1], color="tab:red", alpha=0.85)
     ax.set_xlabel("segments rejected")

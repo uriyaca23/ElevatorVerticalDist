@@ -4,7 +4,7 @@ A concise, image-based operator manual for the Boutique Pipeline Streamlit app.
 Reuses the existing screenshots under docs/latex/figures/boutique/ plus two generated
 assets under docs/latex/figures/nehori2/ (pipeline flow diagram + extracted S-curve figure).
 
-Run with:  venv/bin/python docs/latex/build_nehori2_guide.py
+Run with:  uv run python docs/latex/build_nehori2_guide.py
 Output:    docs/latex/nehori2_guide_hebrew.docx
 """
 import os

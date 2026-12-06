@@ -2,9 +2,9 @@
 
 The estimator is built as a class so that a calibrated conformal
 multiplier can be carried alongside the hyperparameters after a
-training pass. At inference time the caller only sees
-:meth:`predict_segment`; calibration is a one-shot operation on
-labelled training data via :meth:`calibrate`.
+training pass. At inference time the caller uses :meth:`predictSegment`
+(typed) or :meth:`predictWindow` (pre-cut windows); calibration is a
+one-shot operation on labelled training data via :meth:`calibrate`.
 """
 
 from __future__ import annotations
@@ -12,10 +12,11 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
+from typing import Any, Mapping, Optional
 
 import numpy as np
 import pandas as pd
+from pydantic import BaseModel
 
 from pyramidElevatorDist.utils.accelerometer_utils import (
     estimate_gravity_stationary,
@@ -24,9 +25,11 @@ from pyramidElevatorDist.utils.accelerometer_utils import (
 )
 from pyramidElevatorDist.utils.signal_processing import butter_lowpass
 from pyramidElevatorDist.utils.conformal import ConformalCalibrator
-from pyramidElevatorDist.utils.sensor_noise import get_phone_accel_noise_sigma
-from ...common.types import CalibrationSample, PredictionOutput
-from ...configTypes import ZuptAccelConfig
+from pyramidElevatorDist.utils.sensor_noise import accel_noise_sigma
+from pyramidElevatorDist.types.prediction import PredictionInput, PredictionOutput
+from ...base import CalibrationSample, PredictionAlgorithm, window_output
+from ...configTypes import PredictAlgorithm, ZuptAccelConfig
+from ...factory import PredictionAlgorithmFactory
 from .quality import assess as quality_assess
 from .theoretical_ci import zupt_position_sigma
 
@@ -44,7 +47,6 @@ class _SegmentInputs:
     post_ax: np.ndarray
     post_ay: np.ndarray
     post_az: np.ndarray
-    phone_model: str
 
 
 def _find_motion_window(
@@ -79,19 +81,22 @@ def _zupt_integrate_windowed(
     return pos, vel, float(end - start + 1)
 
 
-class ZuptAccelEstimator:
+@PredictionAlgorithmFactory.register(PredictAlgorithm.ZUPT_ACCEL)
+class ZuptAccelEstimator(PredictionAlgorithm):
     """ZUPT estimator with integrated quality filter + conformal CI.
 
     Usage pattern::
 
-        est = ZuptAccelEstimator(ZuptAccelConfig())
-        est.calibrate(calibration_samples)   # on train set only
-        est.save(Path("checkpoint.json"))
+        est = ZuptAccelEstimator()              # hyperparameters.yaml
+        est.calibrate(calibration_samples)      # on train set only
+        est.save_calibration(Path("checkpoint.json"))
         # ... later ...
-        est.load(Path("checkpoint.json"))
-        out = est.predict_segment(seg_df, phone_model="Pixel 10",
-                                  pre=pre_df, post=post_df)
+        est.load_calibration(Path("checkpoint.json"))
+        out = est.predictWindow(seg_df, pre=pre_df, post=post_df)
     """
+
+    HYPERPARAMETERS_PATH = Path(__file__).with_name("hyperparameters.yaml")
+    CONFIG_MODEL = ZuptAccelConfig
 
     # ------------------------------------------------------------------
     # Construction / checkpoint
@@ -102,8 +107,8 @@ class ZuptAccelEstimator:
     # overwritten in place by ``evaluateOnData --calibrate``.
     CALIBRATION_PATH = Path(__file__).with_name("calibration.json")
 
-    def __init__(self, config: ZuptAccelConfig | None = None):
-        self.config = config or ZuptAccelConfig()
+    def __init__(self, config: ZuptAccelConfig | None = None, **kwargs: Any):
+        super().__init__(config, **kwargs)
         self.conformal = ConformalCalibrator(alpha=self.config.alpha)
         if self.CALIBRATION_PATH.exists():
             try:
@@ -117,11 +122,41 @@ class ZuptAccelEstimator:
                     f"file falls back to the uncalibrated theoretical CI."
                 ) from exc
 
-    def save(self, path: Path | str | None = None) -> None:
+    def save_calibration(self, path: Path | str | None = None) -> None:
         self.conformal.save(path or self.CALIBRATION_PATH)
 
-    def load(self, path: Path | str | None = None) -> None:
+    def load_calibration(self, path: Path | str | None = None) -> None:
         self.conformal = ConformalCalibrator.load(path or self.CALIBRATION_PATH)
+
+    # ------------------------------------------------------------------
+    # PredictionAlgorithm interface
+    # ------------------------------------------------------------------
+    def verifyInput(self, data: PredictionInput, *,
+                    func: str = "ZuptAccelEstimator.verifyInput") -> None:
+        """Needs ``accelerometer``; ``gyroscope`` is optional."""
+        self._verify_accelerometer_input(data, func=func)
+
+    def _predict_segment(self, data: PredictionInput) -> PredictionOutput:
+        """ZUPT Δh for the ride; ``data.parameters`` is not used."""
+        return self._predict_accelerometer_segment(data)
+
+    def predictWindow(
+        self,
+        ride: pd.DataFrame,
+        *,
+        pre: Optional[pd.DataFrame] = None,
+        post: Optional[pd.DataFrame] = None,
+        gyro: Optional[pd.DataFrame] = None,
+        pre_gyro: Optional[pd.DataFrame] = None,
+        post_gyro: Optional[pd.DataFrame] = None,
+        parameters: Mapping[str, Any] | BaseModel | None = None,
+    ) -> PredictionOutput:
+        """Resample / reconstruct the windows (when configured), then run
+        the ZUPT estimate. ``parameters`` is not used."""
+        ride, pre, post = self._prepare_windows(
+            ride, pre, post, gyro, pre_gyro, post_gyro,
+        )
+        return self._estimate(ride, pre=pre, post=post)
 
     # ------------------------------------------------------------------
     # Core estimate (no quality/CI)
@@ -129,7 +164,6 @@ class ZuptAccelEstimator:
     def _extract_inputs(
         self,
         ride: pd.DataFrame,
-        phone_model: str,
         pre: Optional[pd.DataFrame],
         post: Optional[pd.DataFrame],
     ) -> _SegmentInputs:
@@ -163,7 +197,6 @@ class ZuptAccelEstimator:
             ax=ax, ay=ay, az=az, t_sec=t_sec, fs=fs,
             pre_ax=pre_ax, pre_ay=pre_ay, pre_az=pre_az,
             post_ax=post_ax, post_ay=post_ay, post_az=post_az,
-            phone_model=phone_model or c.default_phone,
         )
 
     def _pick_vertical_accel(self, inp: _SegmentInputs) -> tuple[np.ndarray, str, float]:
@@ -183,7 +216,7 @@ class ZuptAccelEstimator:
 
         # Rotation-invariant override: signed ``|a| − |ĝ|``. Returned as
         # method ``"a_mag_minus_g"`` (distinct from ``"magnitude"`` so the
-        # sign-flip fallback in :meth:`predict_segment` is bypassed —
+        # sign-flip fallback in :meth:`_estimate` is bypassed —
         # ``|a| − g`` is already signed correctly).
         if c.input_signal == "a_mag_minus_g":
             if pre_ok and post_ok:
@@ -241,22 +274,20 @@ class ZuptAccelEstimator:
     # ------------------------------------------------------------------
     # Public inference
     # ------------------------------------------------------------------
-    def predict_segment(
+    def _estimate(
         self,
         ride: pd.DataFrame,
-        phone_model: str = "",
         pre: Optional[pd.DataFrame] = None,
         post: Optional[pd.DataFrame] = None,
     ) -> PredictionOutput:
         c = self.config
-        inp = self._extract_inputs(ride, phone_model, pre, post)
+        inp = self._extract_inputs(ride, pre, post)
 
         if inp.ax.size < c.min_segment_samples:
-            return PredictionOutput(
-                height_diff=0.0, ci_half_width=math.inf,
-                theoretical_sigma=math.inf, accepted=False,
-                quality_score=10.0, reject_reason="segment_too_short",
-                meta={"n_samples": int(inp.ax.size)},
+            return window_output(
+                height_m=0.0, ci_m=math.inf, sigma_m=math.inf,
+                accepted=False, score=10.0, reject_reason="segment_too_short",
+                graph_data={"n_samples": int(inp.ax.size)},
             )
 
         # ---- Quality filter ----
@@ -288,12 +319,11 @@ class ZuptAccelEstimator:
             margin_sec=c.active_margin_sec,
         )
         if end <= start:
-            return PredictionOutput(
-                height_diff=0.0, ci_half_width=math.inf,
-                theoretical_sigma=math.inf, accepted=False,
-                quality_score=max(q.quality_score, 8.0),
+            return window_output(
+                height_m=0.0, ci_m=math.inf, sigma_m=math.inf,
+                accepted=False, score=max(q.quality_score, 8.0),
                 reject_reason="no_active_window",
-                meta={"method": method, "features": q.features},
+                graph_data={"method": method, "features": q.features},
             )
 
         # ---- Double integration w/ ZUPT ----
@@ -314,7 +344,7 @@ class ZuptAccelEstimator:
             pos = pos_signed
 
         # ---- Theoretical σ ----
-        sigma_a = get_phone_accel_noise_sigma(inp.phone_model, inp.fs)
+        sigma_a = accel_noise_sigma(inp.fs)
         dt_sec = (inp.t_sec[-1] - inp.t_sec[0]) / max(len(inp.t_sec) - 1, 1)
         pp_angle = float(q.features.get("pre_post_angle_deg", 0.0))
         theo_sigma = zupt_position_sigma(
@@ -354,14 +384,14 @@ class ZuptAccelEstimator:
             "features": q.features,
             "pos_curve": pos,
         }
-        return PredictionOutput(
-            height_diff=height_diff,
-            ci_half_width=ci,
-            theoretical_sigma=theo_sigma,
+        return window_output(
+            height_m=height_diff,
+            ci_m=ci,
+            sigma_m=theo_sigma,
             accepted=accepted,
-            quality_score=q.quality_score,
+            score=q.quality_score,
             reject_reason=reject_reason,
-            meta=meta,
+            graph_data=meta,
         )
 
     # ------------------------------------------------------------------

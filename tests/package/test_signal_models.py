@@ -6,7 +6,7 @@ import pytest
 
 import pyramidElevatorDist as P
 
-from .conftest import make_gyro, make_prs, nan_equal
+from .conftest import make_gyro, make_prs, nan_equal, segmentor
 
 
 def test_reconstructed_signal_schema(ride_acc):
@@ -43,13 +43,16 @@ def test_unknown_reconstruct_raises_even_without_gyro(ride_acc):
     with pytest.raises(P.UnknownReconstructError) as ei:
         P.reconstructedSignal(ride_acc, gyro=None, reconstruct="madgwick")
     assert "case-sensitive" in str(ei.value)
-    with pytest.raises(P.UnknownReconstructError):
-        P.findSegments(ride_acc, reconstruct="bogus")
+    # In an algorithm's hyperparameters it is a configuration error, raised
+    # when the algorithm is built.
+    with pytest.raises(P.ConfigurationError) as ei:
+        segmentor(reconstruct="bogus")
+    assert "case-sensitive" in str(ei.value)
 
 
 def test_valid_reconstruct_without_gyro_is_noop(ride_acc):
     """A real method name with no gyro stays a no-op (behavior pin the
-    Streamlit UX depends on)."""
+    editor's method picker depends on)."""
     method = P.RECONSTRUCT_CHOICES[-1]
     assert method != "none"
     a = P.reconstructedSignal(ride_acc, gyro=None, reconstruct=method)

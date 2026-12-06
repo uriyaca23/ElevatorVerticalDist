@@ -9,7 +9,7 @@ scatter, …) plus the cross-algorithm comparison CDF.
 Conformal calibration lives with each algorithm as a committed
 ``calibration.json`` next to its code
 (``pyramidElevatorDist/prediction/algorithms/accelerometer_only/<algo>/calibration.json``)
-and is auto-loaded whenever a ``Predictor`` is built — so every run
+and is auto-loaded whenever the algorithm is built — so every run
 here, and every other consumer (the pipeline evaluator, the analysis
 scripts), is calibrated by default with no wiring. Pass ``--calibrate``
 to refit the conformal multiplier on the resolved segments and
@@ -44,33 +44,29 @@ Typical usage::
 
     # 1. Refit calibration on the train half and overwrite the committed
     #    calibration.json for both algorithms.
-    venv/bin/python -m src.evaluation.prediction.evaluateOnData \\
+    uv run python -m src.evaluation.prediction.evaluateOnData \\
         --kind train --calibrate
 
     # 2. Score the held-out test half with the committed calibration
     #    (no refit — the test set never touches calibration).
-    venv/bin/python -m src.evaluation.prediction.evaluateOnData --kind test
+    uv run python -m src.evaluation.prediction.evaluateOnData --kind test
 
     # 3. One source only
-    venv/bin/python -m src.evaluation.prediction.evaluateOnData \\
+    uv run python -m src.evaluation.prediction.evaluateOnData \\
         --source experiment
 
-    # 4. Two sources (Ido + real-world)
-    venv/bin/python -m src.evaluation.prediction.evaluateOnData \\
-        --source ido --source real_world
-
-    # 5. Drop a known-bad experiment
-    venv/bin/python -m src.evaluation.prediction.evaluateOnData \\
+    # 4. Drop a known-bad experiment
+    uv run python -m src.evaluation.prediction.evaluateOnData \\
         --source experiment \\
         --exclude UriyaCohenEliya_BarIlan2Herzelia_Pixel10_24-3-2026
 
-    # 6. Whitelist a couple of experiments
-    venv/bin/python -m src.evaluation.prediction.evaluateOnData \\
+    # 5. Whitelist a couple of experiments
+    uv run python -m src.evaluation.prediction.evaluateOnData \\
         --include eyalyakir_milleniumHotel_SamsungSM-A235F_15-04-2026_exp1 \\
                   UriyaCohenEliya_milleniumHotel_GooglePixel10_15-04-2026_exp1
 
-    # 7. Custom output root + stable run name
-    venv/bin/python -m src.evaluation.prediction.evaluateOnData \\
+    # 6. Custom output root + stable run name
+    uv run python -m src.evaluation.prediction.evaluateOnData \\
         --source experiment \\
         --out-root /tmp/pred_eval --run-name source_experiment_only
 """
@@ -96,8 +92,9 @@ from pyramidElevatorDist.physics.reconstruct_az import RECONSTRUCT_CHOICES
 from pyramidElevatorDist.prediction.algorithms import (
     PREDICT_ALGORITHM_CONFIG,
     PredictAlgorithm,
-    Predictor,
+    PredictionAlgorithmFactory,
 )
+from src.evaluation.research_settings import research_overrides
 
 from .dataset import build_segment_records
 from .figures import fig_compare_algorithms, save_all_figures
@@ -158,7 +155,7 @@ def _run_evaluation(
     """Predict with each algorithm and render a figure bundle + metrics
     into a ``noise -> algorithm -> acceptance`` tree under ``run_dir``.
 
-    Each algorithm's ``Predictor`` auto-loads its committed
+    Each algorithm auto-loads its committed
     ``calibration.json`` at construction. When ``calibrate`` is set the
     conformal multiplier is refit on ``records`` and that committed file
     is overwritten before inference is re-run so the CIs reflect it.
@@ -169,8 +166,9 @@ def _run_evaluation(
     for algo_name, algo_enum in ALGORITHMS.items():
         print(f"\n[{algo_name}] predicting on {len(records)} segments ...")
         t0 = time.time()
-        p = Predictor(PREDICT_ALGORITHM_CONFIG(
-            algorithm=algo_enum, reconstruct=reconstruct))
+        p = PredictionAlgorithmFactory.from_config(PREDICT_ALGORITHM_CONFIG(
+            algorithm=algo_enum,
+            overrides=research_overrides(algo_enum, reconstruct=reconstruct)))
 
         calib: dict | None = None
         if calibrate:
@@ -179,7 +177,7 @@ def _run_evaluation(
             print(f"  conformal fit: {calib}")
             # Overwrite the algorithm's own committed calibration.json.
             p.save_calibration()
-            print(f"  saved calibration → {p._algo_impl.CALIBRATION_PATH}")
+            print(f"  saved calibration → {p.CALIBRATION_PATH}")
 
         # Re-run inference so CIs reflect the active multiplier.
         preds_cal = run_predictions(p, records)
@@ -301,12 +299,14 @@ def main(argv: list[str] | None = None) -> int:
     # --- record run settings up-front ---
     cfg_dump = {}
     for n, e in ALGORITHMS.items():
-        c = PREDICT_ALGORITHM_CONFIG(algorithm=e, reconstruct=args.reconstruct)
+        c = PREDICT_ALGORITHM_CONFIG(
+            algorithm=e,
+            overrides=research_overrides(e, reconstruct=args.reconstruct))
         cfg_dump[n] = {
             "algorithm": c.algorithm.value,
             "config_path": str(c.config_path),
             "overrides": c.overrides,
-            "reconstruct": c.reconstruct,
+            "reconstruct": args.reconstruct,
             "active_params": c.load_params(),
         }
     settings = {

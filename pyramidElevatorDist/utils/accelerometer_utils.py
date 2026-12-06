@@ -8,30 +8,16 @@ Bare-numpy helpers used across segmentation and prediction stages:
   projection onto a known gravity vector.
 * :func:`vertical_accel_magnitude` — rotation-invariant ``|a| − g``
   fallback when gravity is not known.
-* :func:`compute_a_vert` — convenience: estimate gravity from the
-  passed samples themselves and project in one call.
-* :func:`compute_velocity` — cumulative-sum integration with DC removal.
 * :func:`zupt_integrate` — double-integrate vertical acceleration under
   ``v(start) = v(end) = 0`` with linear drift correction.
-* :func:`lowpass` — ride-band low-pass (cutoff = 0.3 Hz) to suppress
-  walking-cadence leakage while preserving ride-scale dynamics. For a
-  general-purpose Butterworth filter, see
-  :func:`pyramidElevatorDist.utils.signal_processing.butter_lowpass`.
+
+For a Butterworth low-pass, see
+:func:`pyramidElevatorDist.utils.signal_processing.butter_lowpass`.
 """
 
 from __future__ import annotations
 
 import numpy as np
-from scipy.signal import butter, sosfiltfilt
-
-
-VELOCITY_LPF_HZ = 0.3  # cut walking band; keep elevator ride dynamics
-
-
-def lowpass(x: np.ndarray, fs: float, cutoff_hz: float = VELOCITY_LPF_HZ) -> np.ndarray:
-    nyq = 0.5 * fs
-    sos = butter(4, cutoff_hz / nyq, btype="low", output="sos")
-    return sosfiltfilt(sos, x)
 
 
 def estimate_gravity_stationary(
@@ -108,24 +94,6 @@ def vertical_accel_projected(
         return vertical_accel_magnitude(ax, ay, az)
     g_hat = gvec / g_mag
     return ax * g_hat[0] + ay * g_hat[1] + az * g_hat[2] - g_mag
-
-
-def compute_a_vert(ax: np.ndarray, ay: np.ndarray, az: np.ndarray, fs: float) -> np.ndarray:
-    """Self-gravity-referenced vertical acceleration.
-
-    Estimates gravity from the passed samples themselves (treating the
-    full buffer as quasi-stationary) and projects onto it. Suitable for
-    whole-session signals where no dedicated pre/post window is
-    available; prefer :func:`vertical_accel_projected` with an
-    externally-estimated ``gvec`` when one exists.
-    """
-    gvec, _, _ = estimate_gravity_stationary(ax, ay, az, fs=fs, window_sec=0.5)
-    return vertical_accel_projected(ax, ay, az, gvec)
-
-
-def compute_velocity(a_vert: np.ndarray, fs: float) -> np.ndarray:
-    """Global integration of DC-removed a_vert."""
-    return np.cumsum(a_vert - float(np.mean(a_vert))) / fs
 
 
 def zupt_integrate(

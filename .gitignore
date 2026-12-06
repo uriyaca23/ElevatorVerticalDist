@@ -4,6 +4,7 @@ __pycache__/
 *.pyo
 .pytest_cache/
 venv/
+.venv/
 .env
 
 # Packaging: build_wheel.py staging + outputs (never committed — generated from src/)
@@ -52,6 +53,12 @@ src/data/rawData/
 src/data/structuredData/
 src/data/(archive)/
 src/data/gramushka/
+
+# Local copies fetched from Supabase / Firebase by pyramidElevatorApp/data/dbFetching/dbFetchingExperiment.
+pyramidElevatorApp/data/localData/
+# Hard-coded keys of each data source (dbFetchingExperiment: Supabase / Firebase;
+# dbFetchProd: the production source). The repo is public: never commit them.
+pyramidElevatorApp/data/dbFetching/*/config.py
 
 # Local evaluator runs (figures + per-run CSVs + metrics dumps)
 elevator_reports/

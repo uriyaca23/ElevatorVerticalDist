@@ -1,10 +1,24 @@
-"""Shared pydantic base + numpy-array field types for the public models."""
+"""Shared pieces of the public models: the pydantic base, numpy-array field
+types, the ride ``Direction``, and the field checks both stages use."""
 from __future__ import annotations
 
-from typing import Annotated
+import math
+from typing import Annotated, Any, Literal
 
 import numpy as np
-from pydantic import BaseModel, BeforeValidator, ConfigDict, PlainSerializer
+import pandas as pd
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    PlainSerializer,
+    ValidationInfo,
+)
+
+from ..exceptions import InputTypeError
+
+#: Ride direction, shared by the segmentation and prediction models.
+Direction = Literal["up", "down"]
 
 
 class PyramidModel(BaseModel):
@@ -55,3 +69,31 @@ FloatArray2D = Annotated[
     BeforeValidator(_as_2d_float64),
     PlainSerializer(_array_to_list, when_used="json"),
 ]
+
+
+def frame_or_none(value: Any, info: ValidationInfo) -> pd.DataFrame | None:
+    """Field validator: a sensor stream is a ``DataFrame`` or ``None``.
+
+    Only the type is checked here; columns are validated against
+    :mod:`pyramidElevatorDist.schemas` by whoever needs the stream.
+    """
+    if value is not None and not isinstance(value, pd.DataFrame):
+        raise InputTypeError(
+            f"field '{info.field_name}' must be a pandas.DataFrame or None, "
+            f"got {type(value).__name__}."
+        )
+    return value
+
+
+def check_interval(start_time: float, end_time: float) -> None:
+    """Raise ``ValueError`` unless ``start_time < end_time``, both finite."""
+    if not (math.isfinite(start_time) and math.isfinite(end_time)):
+        raise ValueError(
+            f"start_time/end_time must be finite, got start_time="
+            f"{start_time!r}, end_time={end_time!r}"
+        )
+    if end_time <= start_time:
+        raise ValueError(
+            f"end_time must be > start_time, got start_time={start_time!r}, "
+            f"end_time={end_time!r}"
+        )

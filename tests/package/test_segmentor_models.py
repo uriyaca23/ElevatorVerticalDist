@@ -2,6 +2,7 @@
 recovery, behavior pins, and model structure."""
 from __future__ import annotations
 
+import inspect
 import json
 
 import numpy as np
@@ -10,99 +11,172 @@ import pytest
 
 import pyramidElevatorDist as P
 
-from .conftest import RIDE, make_ride_acc, nan_equal
+from .conftest import (
+    RIDE, make_gyro, make_prs, make_ride_acc, nan_equal, segmentor,
+)
+
+
+def _acc(acc) -> dict:
+    return {"accelerometer": acc}
 
 
 def _matching_segment(segs, t_lo, t_hi):
     """The detected segment overlapping [t_lo, t_hi]."""
     for s in segs:
-        if s.t_start_s <= t_hi and s.t_end_s >= t_lo:
+        if s.start_time <= t_hi and s.end_time >= t_lo:
             return s
     raise AssertionError(
         f"no segment overlaps [{t_lo}, {t_hi}]; got "
-        f"{[(s.t_start_s, s.t_end_s) for s in segs]}"
+        f"{[(s.start_time, s.end_time) for s in segs]}"
     )
 
 
+def _interval(acc, t_lo, t_hi, *args, **kwargs):
+    return segmentor().findSegmentInGivenInterval(_acc(acc), t_lo, t_hi,
+                                                 *args, **kwargs)
+
+
+# --------------------------------------------------------------------------
+# findSegmentsInData
+# --------------------------------------------------------------------------
+
 def test_finds_synthetic_up_ride(ride_acc):
-    segs = P.findSegments(ride_acc)
+    segs = segmentor().findSegmentsInData(_acc(ride_acc))
     assert len(segs) >= 1
-    assert all(isinstance(s, P.RideSegment) for s in segs)
+    assert all(isinstance(s, P.SegmentorOutput) for s in segs)
     s = _matching_segment(segs, RIDE["t_c1"] - RIDE["W"],
                           RIDE["t_c2"] + RIDE["W"])
-    assert s.ride_type == "up"
-    assert abs(s.t_start_s - (RIDE["t_c1"] - RIDE["W"])) < 1.0
-    assert abs(s.t_end_s - (RIDE["t_c2"] + RIDE["W"])) < 1.0
-    assert s.duration_s == pytest.approx(s.t_end_s - s.t_start_s)
-    assert s.lobe1.a_peak > 0 > s.lobe2.a_peak
-    assert s.lobe1.half_width_s == s.lobe2.half_width_s
-    assert 0.9 <= s.joint_r2_mean <= 1.0
+    assert s.direction == "up"
+    assert abs(s.start_time - (RIDE["t_c1"] - RIDE["W"])) < 1.0
+    assert abs(s.end_time - (RIDE["t_c2"] + RIDE["W"])) < 1.0
+    fit = s.trapezoid_parameters
+    assert isinstance(fit, P.TrapezoidFit)
+    assert fit.lobe1.a_peak > 0 > fit.lobe2.a_peak
+    assert fit.lobe1.half_width_s == fit.lobe2.half_width_s
+    assert 0.9 <= fit.joint_r2_mean <= 1.0
+    assert s.additional_graph_data is None   # only on request
+
+
+def test_accepts_the_typed_input(ride_acc):
+    typed = segmentor().findSegmentsInData(P.SegmentorInput(accelerometer=ride_acc))
+    plain = segmentor().findSegmentsInData(_acc(ride_acc))
+    assert [s.model_dump() for s in typed] == [s.model_dump() for s in plain]
 
 
 def test_finds_down_ride_mirrored():
     acc = make_ride_acc(direction="down")
-    segs = P.findSegments(acc)
-    s = _matching_segment(segs, RIDE["t_c1"] - RIDE["W"],
-                          RIDE["t_c2"] + RIDE["W"])
-    assert s.ride_type == "down"
-    assert s.lobe1.a_peak < 0 < s.lobe2.a_peak
+    s = _matching_segment(segmentor().findSegmentsInData(_acc(acc)),
+                          RIDE["t_c1"] - RIDE["W"], RIDE["t_c2"] + RIDE["W"])
+    assert s.direction == "down"
+    assert s.trapezoid_parameters.lobe1.a_peak < 0 \
+        < s.trapezoid_parameters.lobe2.a_peak
 
 
 def test_short_trace_returns_empty_list(quiet_acc):
     """No ride → empty list, no exception (behavior pin)."""
-    assert P.findSegments(quiet_acc) == []
+    assert segmentor().findSegmentsInData(_acc(quiet_acc)) == []
 
 
-def test_segment_parameters_happy_path(ride_acc):
-    res = P.findSegmentParameters(
-        ride_acc, RIDE["t_c1"] - 2.0, RIDE["t_c2"] + 2.0)
-    assert isinstance(res, P.SegmentParametersResult)
-    det = res.detail
-    assert isinstance(det, P.SegmentDetail)
-    assert det.heatmaps.lobe1.shape == (det.heatmaps.grid_w_s.size,
-                                        det.heatmaps.grid_f.size)
-    assert det.correlation.t.size == det.correlation.best_pos_r2.size
+def test_graph_data_on_request(ride_acc):
+    plain = segmentor().findSegmentsInData(_acc(ride_acc))
+    graphed = segmentor().findSegmentsInData(_acc(ride_acc), include_graph_data=True)
+    assert len(plain) == len(graphed) >= 1
+    for a, b in zip(plain, graphed):
+        g = b.additional_graph_data
+        assert isinstance(g, P.SegmentGraphData)
+        assert g.heatmap_lobe1.shape == (g.grid_w_s.size, g.grid_f.size)
+        assert g.correlation_t.size == g.best_pos_r2.size
+        # Same rides; only the graph data is added.
+        assert nan_equal(
+            a.model_dump(),
+            b.model_copy(update={"additional_graph_data": None}).model_dump(),
+        )
+
+
+def test_magnetometer_and_barometer_are_accepted_but_unused(ride_acc):
+    mag = ride_acc[["timestamp_ms", "x", "y", "z"]].copy()
+    with_all = segmentor().findSegmentsInData({
+        "accelerometer": ride_acc, "magnetometer": mag,
+        "barometer": make_prs(),
+    })
+    plain = segmentor().findSegmentsInData(_acc(ride_acc))
+    assert [s.model_dump() for s in with_all] == \
+        [s.model_dump() for s in plain]
+
+
+# --------------------------------------------------------------------------
+# findSegmentInGivenInterval
+# --------------------------------------------------------------------------
+
+def test_interval_happy_path(ride_acc):
+    ride = _interval(ride_acc, RIDE["t_c1"] - 2.0, RIDE["t_c2"] + 2.0)
+    assert isinstance(ride, P.SegmentorOutput)
+    g = ride.additional_graph_data
+    assert g.heatmap_lobe1.shape == (g.grid_w_s.size, g.grid_f.size)
+    assert g.correlation_t.size == g.best_pos_r2.size
     # Parameter recovery ≈ synthesis (within a grid step / noise).
-    assert det.lobe1.half_width_s == pytest.approx(RIDE["W"], abs=0.4)
-    assert abs(det.lobe1.a_peak) == pytest.approx(RIDE["A"], abs=0.3)
+    lobe1 = ride.trapezoid_parameters.lobe1
+    assert lobe1.half_width_s == pytest.approx(RIDE["W"], abs=0.4)
+    assert abs(lobe1.a_peak) == pytest.approx(RIDE["A"], abs=0.3)
 
 
-def test_segment_parameters_quiet_window_none_or_detail(quiet_acc):
-    """A quiet window either fits fresh or yields detail=None — never raises
+def test_interval_graph_data_can_be_skipped(ride_acc):
+    ride = _interval(ride_acc, RIDE["t_c1"] - 2.0, RIDE["t_c2"] + 2.0,
+                     include_graph_data=False)
+    assert ride.additional_graph_data is None
+    assert ride.trapezoid_parameters is not None
+
+
+def test_interval_quiet_window_none_or_ride(quiet_acc):
+    """A quiet window either fits fresh or yields None — never raises
     (behavior pin)."""
-    res = P.findSegmentParameters(quiet_acc, 5.0, 10.0)
-    assert res is None or isinstance(res, P.SegmentParametersResult)
-    if res is not None:
-        assert res.detail is None or isinstance(res.detail, P.SegmentDetail)
+    res = _interval(quiet_acc, 5.0, 10.0)
+    assert res is None or isinstance(res, P.SegmentorOutput)
 
 
-def test_detailed_matches_parameters(ride_acc):
-    """Each ride's precomputed ``detail`` equals the single-window fit."""
-    detailed = P.findSegmentsDetailed(ride_acc)
-    assert len(detailed.segments) >= 1
-    for d in detailed.segments:
-        assert isinstance(d, P.DetailedRideSegment)
-        if d.detail is None:
-            continue
-        res = P.findSegmentParameters(
-            ride_acc, d.t_start_s, d.t_end_s, ride_type=d.ride_type)
-        assert res is not None and res.detail is not None
-        assert nan_equal(d.detail.model_dump(), res.detail.model_dump())
+def test_graph_data_matches_the_interval_fit(ride_acc):
+    """Each ride's precomputed graph data equals the single-window fit."""
+    for d in segmentor().findSegmentsInData(_acc(ride_acc), include_graph_data=True):
+        res = _interval(ride_acc, d.start_time, d.end_time, d.direction)
+        assert res is not None
+        assert nan_equal(d.model_dump(), res.model_dump())
+
+
+@pytest.mark.parametrize("t_lo,t_hi", [(10.0, 10.0), (20.0, 5.0),
+                                       (float("nan"), 3.0)])
+def test_interval_rejects_bad_bounds(ride_acc, t_lo, t_hi):
+    with pytest.raises(P.InvalidSegmentError):
+        _interval(ride_acc, t_lo, t_hi)
+
+
+def test_interval_rejects_bad_direction(ride_acc):
+    with pytest.raises(P.InvalidSegmentError):
+        _interval(ride_acc, 10.0, 40.0, "sideways")
 
 
 def test_model_roundtrip_and_json(ride_acc):
-    segs = P.findSegments(ride_acc)
-    s = segs[0]
-    assert P.RideSegment.model_validate(s.model_dump()).model_dump() \
+    s = segmentor().findSegmentsInData(_acc(ride_acc))[0]
+    assert P.SegmentorOutput.model_validate(s.model_dump()).model_dump() \
         == s.model_dump()
 
-    detail = P.findSegmentParameters(
-        ride_acc, RIDE["t_c1"] - 2.0, RIDE["t_c2"] + 2.0).detail
-    payload = detail.model_dump(mode="json")
-    json.dumps(payload)  # ndarrays serialized to lists
+    ride = _interval(ride_acc, RIDE["t_c1"] - 2.0, RIDE["t_c2"] + 2.0)
+    json.dumps(ride.model_dump(mode="json"))  # ndarrays serialized to lists
 
     with pytest.raises(pydantic.ValidationError):
-        P.RideSegment.model_validate({**s.model_dump(), "unknown_key": 1})
+        P.SegmentorOutput.model_validate({**s.model_dump(), "unknown_key": 1})
+
+
+def test_graph_data_shapes_are_validated():
+    good = dict(
+        heatmap_lobe1=np.zeros((2, 3)), heatmap_lobe2=np.zeros((2, 3)),
+        grid_w_s=np.zeros(2), grid_f=np.zeros(3), correlation_t=np.zeros(4),
+        best_pos_r2=np.zeros(4), best_neg_r2=np.zeros(4),
+    )
+    P.SegmentGraphData(**good)
+    with pytest.raises(pydantic.ValidationError):
+        P.SegmentGraphData(**{**good, "heatmap_lobe2": np.zeros((3, 2))})
+    with pytest.raises(pydantic.ValidationError):
+        P.SegmentGraphData(**{**good, "best_neg_r2": np.zeros(5)})
 
 
 # --------------------------------------------------------------------------
@@ -113,251 +187,151 @@ def test_model_roundtrip_and_json(ride_acc):
 # --------------------------------------------------------------------------
 
 def _segment_pad_eps_s() -> float:
-    """The live ε from the packaged detector config (not a hard-coded 0.25,
-    so the invariant survives a retune)."""
-    from pyramidElevatorDist.segmentation.algorithms.configTypes import (
-        SEGMENT_ALGORITHM_CONFIG, SegmentAlgorithm, TemplateMatchConfig,
-    )
-    params = SEGMENT_ALGORITHM_CONFIG(
-        algorithm=SegmentAlgorithm.ACC_TEMPLATE_MATCH,
-    ).load_params()
-    return float(TemplateMatchConfig(**params).segment_pad_eps_s)
+    """The live ε from the packaged detector hyperparameters (not a
+    hard-coded 0.25, so the invariant survives a retune)."""
+    return float(segmentor().config.segment_pad_eps_s)
 
 
-def _assert_eps_padded(view, eps: float) -> None:
+def _assert_eps_padded(ride, eps: float) -> None:
     """``[t_c1 - W - ε, t_c2 + W + ε]`` — the detector's emitted interval."""
-    assert view.t_start_s == pytest.approx(
-        view.lobe1.t_c - view.lobe1.half_width_s - eps)
-    assert view.t_end_s == pytest.approx(
-        view.lobe2.t_c + view.lobe2.half_width_s + eps)
+    fit = ride.trapezoid_parameters
+    assert ride.start_time == pytest.approx(
+        fit.lobe1.t_c - fit.lobe1.half_width_s - eps)
+    assert ride.end_time == pytest.approx(
+        fit.lobe2.t_c + fit.lobe2.half_width_s + eps)
 
 
-def test_find_segments_bounds_carry_the_eps_pad(ride_acc):
-    """Reference behavior pin: findSegments is the padded one."""
+def test_detected_bounds_carry_the_eps_pad(ride_acc):
+    """Reference behavior pin: detected rides are padded."""
     eps = _segment_pad_eps_s()
     assert eps > 0.0, "fixture assumes a non-zero pad"
-    for s in P.findSegments(ride_acc):
+    for s in segmentor().findSegmentsInData(_acc(ride_acc)):
         _assert_eps_padded(s, eps)
 
 
-def test_detail_bounds_match_their_own_ride(ride_acc):
-    """``DetailedRideSegment.detail`` must not disagree with its own ride."""
-    for d in P.findSegmentsDetailed(ride_acc).segments:
-        assert d.detail is not None
-        assert d.detail.t_start_s == pytest.approx(d.t_start_s)
-        assert d.detail.t_end_s == pytest.approx(d.t_end_s)
-
-
-def test_segment_parameters_returns_the_detected_ride_bounds(ride_acc):
+def test_interval_returns_the_detected_ride_bounds(ride_acc):
     """Asking for a detected ride's own window returns that ride's bounds."""
-    seg = P.findSegments(ride_acc)[0]
-    det = P.findSegmentParameters(
-        ride_acc, seg.t_start_s, seg.t_end_s, ride_type=seg.ride_type).detail
-    assert det is not None
-    assert det.t_start_s == pytest.approx(seg.t_start_s)
-    assert det.t_end_s == pytest.approx(seg.t_end_s)
+    seg = segmentor().findSegmentsInData(_acc(ride_acc))[0]
+    ride = _interval(ride_acc, seg.start_time, seg.end_time, seg.direction)
+    assert ride is not None
+    assert ride.start_time == pytest.approx(seg.start_time)
+    assert ride.end_time == pytest.approx(seg.end_time)
 
 
 def test_every_entry_point_describes_the_ride_identically(ride_acc):
-    """findSegments / .segments / .segments[i].detail / findSegmentParameters
-    are four views of one ride — they must agree on all of it."""
-    plain = P.findSegments(ride_acc)
-    detailed = P.findSegmentsDetailed(ride_acc).segments
-    assert len(plain) == len(detailed) >= 1
-    for p, d in zip(plain, detailed):
-        params = P.findSegmentParameters(
-            ride_acc, p.t_start_s, p.t_end_s, ride_type=p.ride_type).detail
-        assert params is not None
-        assert d.detail is not None
-        for view in (d, d.detail, params):
-            assert view.ride_type == p.ride_type
-            assert view.t_start_s == pytest.approx(p.t_start_s)
-            assert view.t_end_s == pytest.approx(p.t_end_s)
-            assert nan_equal(view.lobe1.model_dump(), p.lobe1.model_dump())
-            assert nan_equal(view.lobe2.model_dump(), p.lobe2.model_dump())
-            assert view.joint_r2_mean == pytest.approx(p.joint_r2_mean)
-            assert view.heatmap_energy == pytest.approx(p.heatmap_energy)
+    """The plain ride, the graphed ride and the interval fit are three views
+    of one ride — they must agree on all of it."""
+    plain = segmentor().findSegmentsInData(_acc(ride_acc))
+    graphed = segmentor().findSegmentsInData(_acc(ride_acc), include_graph_data=True)
+    assert len(plain) == len(graphed) >= 1
+    for p, g in zip(plain, graphed):
+        fitted = _interval(ride_acc, p.start_time, p.end_time, p.direction)
+        assert fitted is not None
+        for view in (g, fitted):
+            assert view.direction == p.direction
+            assert view.start_time == pytest.approx(p.start_time)
+            assert view.end_time == pytest.approx(p.end_time)
+            assert nan_equal(view.trapezoid_parameters.model_dump(),
+                             p.trapezoid_parameters.model_dump())
 
 
 def test_fresh_fit_window_is_eps_padded_too(subthreshold_ride_acc):
-    """The ``_fit_fresh`` branch — a window the detector proposed no ride for
-    — pads the same way, so a hand-marked interval and a detected one are
+    """The fresh-fit branch — a window the detector proposed no ride for —
+    pads the same way, so a hand-marked interval and a detected one are
     described on the same terms."""
     eps = _segment_pad_eps_s()
-    segs = P.findSegments(subthreshold_ride_acc)
-    assert not any(s.t_start_s <= 70.0 and s.t_end_s >= 50.0 for s in segs), \
+    segs = segmentor().findSegmentsInData(_acc(subthreshold_ride_acc))
+    assert not any(s.start_time <= 70.0 and s.end_time >= 50.0 for s in segs), \
         "fixture must leave [50, 70] s undetected to reach the fresh-fit branch"
-    det = P.findSegmentParameters(
-        subthreshold_ride_acc, 50.0, 70.0, "up").detail
-    assert det is not None
-    _assert_eps_padded(det, eps)
-
-
-# --------------------------------------------------------------------------
-# Result wrappers — findSegmentsDetailed / findSegmentParameters return a
-# single result object carrying the detector ``state`` alongside the rides.
-# --------------------------------------------------------------------------
-
-_STATE_KEYS = {"t", "a_smooth", "best_pos_r2", "best_neg_r2",
-               "grid_w_s", "grid_f", "config", "t0_ms"}
-
-
-def test_detailed_ride_segment_is_exported():
-    """The per-ride detail model is the element type of the wrapper."""
-    assert "DetailedRideSegment" in P.__all__
-    assert issubclass(P.DetailedRideSegment, P.RideSegment)
-    assert "detail" in P.DetailedRideSegment.model_fields
-
-
-def test_find_segments_detailed_returns_result_wrapper(ride_acc):
-    res = P.findSegmentsDetailed(ride_acc)
-    assert isinstance(res, P.DetailedSegmentsResult)
-    assert isinstance(res.segments, list)
-    assert len(res.segments) >= 1
-    assert all(isinstance(s, P.DetailedRideSegment) for s in res.segments)
-    assert isinstance(res.state, dict)
-    assert _STATE_KEYS <= set(res.state)
-
-
-def test_detailed_segments_match_find_segments(ride_acc):
-    """The wrapper's rides carry exactly the findSegments fields, plus
-    ``detail``."""
-    plain = P.findSegments(ride_acc)
-    wrapped = P.findSegmentsDetailed(ride_acc).segments
-    assert len(plain) == len(wrapped)
-    for a, b in zip(plain, wrapped):
-        shared = {k: v for k, v in b.model_dump().items() if k != "detail"}
-        assert nan_equal(a.model_dump(), shared)
-
-
-def test_find_segment_parameters_returns_result_wrapper(ride_acc):
-    """findSegmentParameters returns the wrapper: .detail + .state."""
-    seg = P.findSegments(ride_acc)[0]
-    res = P.findSegmentParameters(
-        ride_acc, seg.t_start_s, seg.t_end_s, ride_type=seg.ride_type)
-    assert isinstance(res, P.SegmentParametersResult)
-    assert isinstance(res.detail, P.SegmentDetail)
-    assert isinstance(res.state, dict)
-    assert _STATE_KEYS <= set(res.state)
-
-
-def test_segment_parameters_result_field_names():
-    """Singular ``detail``, not ``details``."""
-    assert "SegmentParametersResult" in P.__all__
-    assert set(P.SegmentParametersResult.model_fields) == {"detail", "state"}
-
-
-def test_result_wrappers_forbid_extra_keys():
-    with pytest.raises(pydantic.ValidationError):
-        P.DetailedSegmentsResult.model_validate(
-            {"segments": [], "state": {}, "nope": 1})
-    with pytest.raises(pydantic.ValidationError):
-        P.SegmentParametersResult.model_validate(
-            {"details": None, "state": {}, "nope": 1})
+    ride = _interval(subthreshold_ride_acc, 50.0, 70.0, "up")
+    assert ride is not None
+    _assert_eps_padded(ride, eps)
 
 
 # --------------------------------------------------------------------------
 # force_fresh_fit — the caller states the ride's exact times, so the pairing
 # stage is skipped and the bounds come back verbatim. Opt-in: the default
-# stays byte-identical to the historical behaviour pinned above.
+# reuses an overlapping detected ride.
 # --------------------------------------------------------------------------
 
-def test_force_fresh_fit_defaults_to_false_and_is_appended_last():
-    """Existing positional callers must keep working — the new parameter goes
-    after every parameter that shipped before it."""
-    import inspect
-    params = list(inspect.signature(P.findSegmentParameters).parameters)
-    assert params == [
-        "acc", "start_s", "end_s", "ride_type", "phone_model",
-        "resample", "gyro", "reconstruct", "force_fresh_fit",
+def test_signature():
+    seg = segmentor()
+    params = inspect.signature(seg.findSegmentInGivenInterval).parameters
+    assert list(params) == [
+        "data", "start_time", "end_time", "direction",
+        "force_fresh_fit", "include_graph_data",
     ]
-    assert inspect.signature(
-        P.findSegmentParameters).parameters["force_fresh_fit"].default is False
+    assert params["force_fresh_fit"].default is False
+    assert params["include_graph_data"].default is True
+    assert list(inspect.signature(seg.findSegmentsInData).parameters) == [
+        "data", "include_graph_data",
+    ]
+    assert list(inspect.signature(seg.detect).parameters) == ["data", "gyro"]
 
 
 def test_force_fresh_fit_off_is_identical_to_omitting_it(ride_acc):
-    """The default path is untouched (behavior pin for existing users)."""
-    seg = P.findSegments(ride_acc)[0]
-    a = P.findSegmentParameters(ride_acc, seg.t_start_s, seg.t_end_s)
-    b = P.findSegmentParameters(ride_acc, seg.t_start_s, seg.t_end_s,
-                                force_fresh_fit=False)
-    assert nan_equal(a.detail.model_dump(), b.detail.model_dump())
+    seg = segmentor().findSegmentsInData(_acc(ride_acc))[0]
+    a = _interval(ride_acc, seg.start_time, seg.end_time)
+    b = _interval(ride_acc, seg.start_time, seg.end_time, force_fresh_fit=False)
+    assert nan_equal(a.model_dump(), b.model_dump())
 
 
 def test_force_fresh_fit_returns_the_caller_bounds_verbatim(ride_acc):
     t_lo, t_hi = RIDE["t_c1"] - 2.0, RIDE["t_c2"] + 2.0
-    det = P.findSegmentParameters(
-        ride_acc, t_lo, t_hi, force_fresh_fit=True).detail
-    assert det is not None
-    assert det.t_start_s == pytest.approx(t_lo)
-    assert det.t_end_s == pytest.approx(t_hi)
+    ride = _interval(ride_acc, t_lo, t_hi, force_fresh_fit=True)
+    assert ride is not None
+    assert ride.start_time == pytest.approx(t_lo)
+    assert ride.end_time == pytest.approx(t_hi)
 
 
 def test_force_fresh_fit_ignores_an_overlapping_detected_ride(ride_acc):
     """The window overlaps a detected ride, so the default path snaps to that
     ride's bounds; forcing keeps the caller's."""
-    seg = P.findSegments(ride_acc)[0]
-    t_lo, t_hi = seg.t_start_s + 0.5, seg.t_end_s - 0.5
+    seg = segmentor().findSegmentsInData(_acc(ride_acc))[0]
+    t_lo, t_hi = seg.start_time + 0.5, seg.end_time - 0.5
 
-    snapped = P.findSegmentParameters(ride_acc, t_lo, t_hi).detail
-    assert snapped.t_start_s == pytest.approx(seg.t_start_s)
-    assert snapped.t_end_s == pytest.approx(seg.t_end_s)
+    snapped = _interval(ride_acc, t_lo, t_hi)
+    assert snapped.start_time == pytest.approx(seg.start_time)
+    assert snapped.end_time == pytest.approx(seg.end_time)
 
-    forced = P.findSegmentParameters(
-        ride_acc, t_lo, t_hi, force_fresh_fit=True).detail
-    assert forced.t_start_s == pytest.approx(t_lo)
-    assert forced.t_end_s == pytest.approx(t_hi)
+    forced = _interval(ride_acc, t_lo, t_hi, force_fresh_fit=True)
+    assert forced.start_time == pytest.approx(t_lo)
+    assert forced.end_time == pytest.approx(t_hi)
 
 
 def test_force_fresh_fit_drops_the_eps_pad(subthreshold_ride_acc):
     """Same undetected window as the fresh-fit pad pin: padded by default,
     verbatim when forced."""
-    eps = _segment_pad_eps_s()
-    padded = P.findSegmentParameters(
-        subthreshold_ride_acc, 50.0, 70.0, "up").detail
-    _assert_eps_padded(padded, eps)
-
-    forced = P.findSegmentParameters(
-        subthreshold_ride_acc, 50.0, 70.0, "up", force_fresh_fit=True).detail
+    _assert_eps_padded(_interval(subthreshold_ride_acc, 50.0, 70.0, "up"),
+                       _segment_pad_eps_s())
+    forced = _interval(subthreshold_ride_acc, 50.0, 70.0, "up",
+                       force_fresh_fit=True)
     assert forced is not None
-    assert forced.t_start_s == pytest.approx(50.0)
-    assert forced.t_end_s == pytest.approx(70.0)
+    assert forced.start_time == pytest.approx(50.0)
+    assert forced.end_time == pytest.approx(70.0)
 
 
 def test_force_fresh_fit_still_fits_real_lobes_and_heatmaps(ride_acc):
     """Only the bounds are the caller's — the diagnostics are genuine fits."""
-    det = P.findSegmentParameters(
-        ride_acc, RIDE["t_c1"] - 2.0, RIDE["t_c2"] + 2.0,
-        force_fresh_fit=True).detail
-    assert det is not None
-    assert det.lobe1.t_c == pytest.approx(RIDE["t_c1"], abs=0.5)
-    assert det.lobe2.t_c == pytest.approx(RIDE["t_c2"], abs=0.5)
-    assert det.lobe1.a_peak > 0 > det.lobe2.a_peak
-    assert 0.9 <= det.joint_r2_mean <= 1.0
-    assert det.heatmaps.lobe1.shape == (det.heatmaps.grid_w_s.size,
-                                        det.heatmaps.grid_f.size)
-    assert det.correlation.t.size == det.correlation.best_pos_r2.size
+    ride = _interval(ride_acc, RIDE["t_c1"] - 2.0, RIDE["t_c2"] + 2.0,
+                     force_fresh_fit=True)
+    assert ride is not None
+    fit, g = ride.trapezoid_parameters, ride.additional_graph_data
+    assert fit.lobe1.t_c == pytest.approx(RIDE["t_c1"], abs=0.5)
+    assert fit.lobe2.t_c == pytest.approx(RIDE["t_c2"], abs=0.5)
+    assert fit.lobe1.a_peak > 0 > fit.lobe2.a_peak
+    assert 0.9 <= fit.joint_r2_mean <= 1.0
+    assert g.heatmap_lobe1.shape == (g.grid_w_s.size, g.grid_f.size)
+    assert g.correlation_t.size == g.best_pos_r2.size
 
 
-def test_force_fresh_fit_output_structure_is_unchanged(ride_acc):
-    """Same wrapper, same fields — no schema change for existing consumers."""
-    res = P.findSegmentParameters(
-        ride_acc, RIDE["t_c1"] - 2.0, RIDE["t_c2"] + 2.0,
-        force_fresh_fit=True)
-    assert isinstance(res, P.SegmentParametersResult)
-    assert set(res.model_dump()) == {"detail", "state"}
-    assert isinstance(res.detail, P.SegmentDetail)
-    assert _STATE_KEYS <= set(res.state)
-
-
-def test_force_fresh_fit_unfittable_window_returns_detail_none(quiet_acc):
-    """No usable +/- pair → detail is None, never an exception; when a fit
-    does happen the bounds are still the caller's (behavior pin)."""
-    res = P.findSegmentParameters(quiet_acc, 5.0, 10.0, force_fresh_fit=True)
-    assert res is None or isinstance(res, P.SegmentParametersResult)
-    if res is not None and res.detail is not None:
-        assert res.detail.t_start_s == pytest.approx(5.0)
-        assert res.detail.t_end_s == pytest.approx(10.0)
+def test_force_fresh_fit_unfittable_window_returns_none(quiet_acc):
+    """No usable +/- pair → None, never an exception; when a fit does happen
+    the bounds are still the caller's (behavior pin)."""
+    ride = _interval(quiet_acc, 5.0, 10.0, force_fresh_fit=True)
+    if ride is not None:
+        assert ride.start_time == pytest.approx(5.0)
+        assert ride.end_time == pytest.approx(10.0)
 
 
 # The window is not just echoed back as the bounds — it is the search region
@@ -367,15 +341,14 @@ def test_force_fresh_fit_unfittable_window_returns_detail_none(quiet_acc):
 # window and getting the weak pair is what proves the constraint.
 
 def test_force_fresh_fit_fits_inside_the_given_window(subthreshold_ride_acc):
-    det = P.findSegmentParameters(
-        subthreshold_ride_acc, 50.0, 70.0, force_fresh_fit=True).detail
-    assert det is not None
-    assert det.lobe1.t_c == pytest.approx(55.0, abs=0.6)
-    assert det.lobe2.t_c == pytest.approx(65.0, abs=0.6)
-    # The weak pair's amplitude, not the strong ride's — the window, not the
-    # trace, decided which peaks were eligible.
-    assert abs(det.lobe1.a_peak) < 0.4
-    for t_c in (det.lobe1.t_c, det.lobe2.t_c):
+    ride = _interval(subthreshold_ride_acc, 50.0, 70.0, force_fresh_fit=True)
+    assert ride is not None
+    fit = ride.trapezoid_parameters
+    assert fit.lobe1.t_c == pytest.approx(55.0, abs=0.6)
+    assert fit.lobe2.t_c == pytest.approx(65.0, abs=0.6)
+    # The weak pair's amplitude, not the strong ride's.
+    assert abs(fit.lobe1.a_peak) < 0.4
+    for t_c in (fit.lobe1.t_c, fit.lobe2.t_c):
         assert not (18.0 <= t_c <= 34.0), \
             "fitted the strong ride: the window did not constrain the search"
 
@@ -383,10 +356,10 @@ def test_force_fresh_fit_fits_inside_the_given_window(subthreshold_ride_acc):
 def test_force_fresh_fit_different_windows_give_different_fits(
         subthreshold_ride_acc):
     """Same trace, same flag, two windows — the fit follows the window."""
-    strong = P.findSegmentParameters(
-        subthreshold_ride_acc, 10.0, 40.0, force_fresh_fit=True).detail
-    weak = P.findSegmentParameters(
-        subthreshold_ride_acc, 50.0, 70.0, force_fresh_fit=True).detail
+    strong = _interval(subthreshold_ride_acc, 10.0, 40.0,
+                       force_fresh_fit=True).trapezoid_parameters
+    weak = _interval(subthreshold_ride_acc, 50.0, 70.0,
+                     force_fresh_fit=True).trapezoid_parameters
     assert strong.lobe1.t_c == pytest.approx(20.0, abs=0.6)
     assert weak.lobe1.t_c == pytest.approx(55.0, abs=0.6)
     assert abs(strong.lobe1.a_peak) > abs(weak.lobe1.a_peak)
@@ -402,13 +375,13 @@ def test_force_fresh_fit_lobes_never_leave_the_window(
         subthreshold_ride_acc, t_lo, t_hi):
     """Structural invariant: both lobe centres lie inside the caller's window,
     so the reported bounds can never contradict the fit they describe."""
-    det = P.findSegmentParameters(
-        subthreshold_ride_acc, t_lo, t_hi, force_fresh_fit=True).detail
-    assert det is not None
-    assert t_lo <= det.lobe1.t_c <= t_hi
-    assert t_lo <= det.lobe2.t_c <= t_hi
-    assert det.t_start_s == pytest.approx(t_lo)
-    assert det.t_end_s == pytest.approx(t_hi)
+    ride = _interval(subthreshold_ride_acc, t_lo, t_hi, force_fresh_fit=True)
+    assert ride is not None
+    fit = ride.trapezoid_parameters
+    assert t_lo <= fit.lobe1.t_c <= t_hi
+    assert t_lo <= fit.lobe2.t_c <= t_hi
+    assert ride.start_time == pytest.approx(t_lo)
+    assert ride.end_time == pytest.approx(t_hi)
 
 
 def test_force_fresh_fit_bad_window_is_flagged_by_r2_not_an_exception(
@@ -416,7 +389,99 @@ def test_force_fresh_fit_bad_window_is_flagged_by_r2_not_an_exception(
     """A window that slices a ride in half still returns a fit — the flag
     trusts the caller's times. joint_r2_mean is the only signal that the
     window was wrong, so callers must check it."""
-    det = P.findSegmentParameters(
-        subthreshold_ride_acc, 30.0, 70.0, force_fresh_fit=True).detail
-    assert det is not None
-    assert det.joint_r2_mean < 0.5
+    ride = _interval(subthreshold_ride_acc, 30.0, 70.0, force_fresh_fit=True)
+    assert ride is not None
+    assert ride.trapezoid_parameters.joint_r2_mean < 0.5
+
+
+# --------------------------------------------------------------------------
+# The segmentor object: factory, YAML, input preparation
+# --------------------------------------------------------------------------
+
+def test_factory_builds_every_registered_segmentor():
+    assert P.SegmentationAlgorithmFactory.names() == (
+        "pressure_filter", "acc_template_match")
+    for name in P.SegmentationAlgorithmFactory.names():
+        seg = segmentor(name)
+        assert isinstance(seg, P.SegmentationAlgorithm)
+        assert seg.name == name
+    with pytest.raises(P.UnknownAlgorithmError):
+        P.SegmentationAlgorithmFactory.create("bogus")
+
+
+def test_template_match_yaml_holds_the_deployed_input_settings():
+    cfg = segmentor().config
+    assert (cfg.input_signal, cfg.resample_hz, cfg.reconstruct) == (
+        "a_mag_minus_g", 50, "none")
+
+
+def test_overrides_change_the_built_segmentor_only():
+    seg = segmentor(resample_hz=None, input_signal="a_vert")
+    assert (seg.config.resample_hz, seg.config.input_signal) == (None, "a_vert")
+    assert segmentor().config.resample_hz == 50
+
+
+def test_resampling_is_set_by_the_yaml(ride_acc):
+    """The fixture is already at 50 Hz, so resampling onto 50 Hz or not
+    finds the same ride."""
+    a = segmentor().findSegmentsInData(_acc(ride_acc))
+    b = segmentor(resample_hz=None).findSegmentsInData(_acc(ride_acc))
+    assert len(a) == len(b) >= 1
+    assert a[0].start_time == pytest.approx(b[0].start_time, abs=0.05)
+
+
+def test_bad_reconstruct_override_is_a_configuration_error():
+    with pytest.raises(P.ConfigurationError) as ei:
+        segmentor(reconstruct="bogus")
+    assert "bogus" in str(ei.value)
+
+
+def test_zero_rotation_gyro_reconstruction_runs(ride_acc):
+    segs = segmentor(reconstruct="Mahony").findSegmentsInData(
+        {"accelerometer": ride_acc, "gyroscope": make_gyro()})
+    assert all(isinstance(s, P.SegmentorOutput) for s in segs)
+
+
+def test_template_match_needs_an_accelerometer():
+    with pytest.raises(P.MissingSensorError) as ei:
+        segmentor().findSegmentsInData({"barometer": make_prs()})
+    assert "'accelerometer'" in str(ei.value)
+
+
+# --------------------------------------------------------------------------
+# The pressure-filter segmentor
+# --------------------------------------------------------------------------
+
+def test_pressure_filter_finds_the_barometric_ride(ride_acc):
+    rides = segmentor("pressure_filter").findSegmentsInData(
+        {"accelerometer": ride_acc, "barometer": make_prs(dh_m=3.0)})
+    assert len(rides) == 1
+    ride = rides[0]
+    assert ride.direction == "up"
+    assert ride.trapezoid_parameters is None
+    assert ride.additional_graph_data is None
+    assert ride.start_time < ride.end_time
+
+
+def test_pressure_filter_without_accelerometer_uses_the_barometer_clock(
+        ride_acc):
+    prs = make_prs(dh_m=3.0)
+    with_acc = segmentor("pressure_filter").findSegmentsInData(
+        {"accelerometer": ride_acc, "barometer": prs})
+    alone = segmentor("pressure_filter").findSegmentsInData({"barometer": prs})
+    shift = (prs["timestamp_ms"].iloc[0]
+             - ride_acc["timestamp_ms"].iloc[0]) / 1000.0
+    assert len(alone) == len(with_acc) == 1
+    assert alone[0].start_time + shift == pytest.approx(with_acc[0].start_time)
+
+
+def test_pressure_filter_needs_a_barometer(ride_acc):
+    with pytest.raises(P.MissingSensorError) as ei:
+        segmentor("pressure_filter").findSegmentsInData(_acc(ride_acc))
+    assert "'barometer'" in str(ei.value)
+
+
+def test_pressure_filter_cannot_fit_a_marked_interval(ride_acc):
+    with pytest.raises(NotImplementedError):
+        segmentor("pressure_filter").findSegmentInGivenInterval(
+            {"barometer": make_prs(dh_m=3.0)}, 10.0, 40.0)

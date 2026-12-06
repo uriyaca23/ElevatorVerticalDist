@@ -2,8 +2,8 @@
 
 This module implements the algorithm that replaces the 7-phase kinematic
 S-curve model with a 2-shape-parameter trapezoid pulse pair, derived
-from the matched-filter NCC grid search introduced by Eyal in
-``src/segmentation/.../template_match/``.
+from the matched-filter NCC grid search of the template-match segmentor
+(``pyramidElevatorDist/segmentation/algorithms/accelerometer_only/template_match/``).
 
 Physical setup
 --------------

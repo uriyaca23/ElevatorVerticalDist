@@ -14,40 +14,56 @@ Inputs are validated on entry; outputs are validated against
 """
 from __future__ import annotations
 
+from typing import NamedTuple
+
 import numpy as np
 import pandas as pd
 
-from pyramidElevatorDist.physics.reconstruct_az import RECONSTRUCT_CHOICES
-
-# Thin façade: the resample → reconstruct → vertical-accel computation lives in
-# the shared boutique core; here we only pick the cadence policy and forward.
-from pyramidElevatorDist._orchestration import (
-    RESAMPLE_TARGET_HZ,
-    barometric_altitude as _barometric_altitude,
-    signal as _signal,
-)
 from pyramidElevatorDist._validation import (
     check_reconstruct,
     validate_acc,
     validate_gyro,
     validate_prs,
 )
+from pyramidElevatorDist.physics.barometric import pressure_to_altitude
+from pyramidElevatorDist.physics.reconstruct_az import (
+    RECONSTRUCT_CHOICES,
+    reconstruct_az,
+)
 from pyramidElevatorDist.schemas import (
     ALTITUDE_SCHEMA,
     RECONSTRUCTED_SIGNAL_SCHEMA,
 )
-from pyramidElevatorDist.types.prediction import DisplaySeries
+from pyramidElevatorDist.segmentation.algorithms.accelerometer_only.template_match.fit_elevator_parameters.common import (  # noqa: E501
+    _a_mag_minus_g,
+    _estimate_fs_hz,
+    _vertical_accel,
+)
+from pyramidElevatorDist.utils.resampling import resample_frame
 
 __all__ = [
     "reconstructedSignal",
     "barometricAltitude",
     "displaySeries",
+    "DisplaySeries",
     "RECONSTRUCT_CHOICES",
 ]
+
+#: The uniform cadence external input is normalized onto.
+RESAMPLE_TARGET_HZ = 50
 
 #: Human labels for the two vertical-acceleration display modes.
 AZ_LABEL_RECONSTRUCTED = "a_z reconstructed"
 AZ_LABEL_FALLBACK = "|a|-g"
+
+
+class DisplaySeries(NamedTuple):
+    """The trace :func:`displaySeries` picked: unpacks as
+    ``(values, label, reconstructed)``."""
+
+    values: np.ndarray     #: the chosen column as float (empty when no data)
+    label: str             #: "a_z reconstructed" or "|a|-g"
+    reconstructed: bool    #: True when the signed, reconstructed a_z is shown
 
 
 def reconstructedSignal(
@@ -75,7 +91,7 @@ def reconstructedSignal(
         with or without a gyro.
     resample:
         When ``True`` (default), ``acc`` is first normalized onto the uniform
-        50 Hz grid, matching :func:`findSegments`. Set ``False`` when ``acc``
+        50 Hz grid, as the segmentor and predictors do. Set ``False`` when ``acc``
         is already at the canonical cadence.
 
     Returns
@@ -88,10 +104,19 @@ def reconstructedSignal(
     acc = validate_acc(acc, func="reconstructedSignal")
     gyro = validate_gyro(gyro, func="reconstructedSignal")
     reconstruct = check_reconstruct(reconstruct, func="reconstructedSignal")
-    out = _signal(
-        acc, gyro=gyro, reconstruct=reconstruct,
-        resample_hz=(RESAMPLE_TARGET_HZ if resample else None),
-    )
+    if resample:
+        acc = resample_frame(acc, RESAMPLE_TARGET_HZ)
+    acc = reconstruct_az(reconstruct, acc, gyro)
+    ts = acc["timestamp_ms"].to_numpy(dtype=float)
+    fs = _estimate_fs_hz(ts)
+    ax = acc["x"].to_numpy(dtype=float)
+    ay = acc["y"].to_numpy(dtype=float)
+    az = acc["z"].to_numpy(dtype=float)
+    out = pd.DataFrame({
+        "timestamp_ms": acc["timestamp_ms"].to_numpy(),
+        "a_vert": _vertical_accel(ax, ay, az, fs),
+        "a_mag_g": _a_mag_minus_g(ax, ay, az, fs),
+    })
     return RECONSTRUCTED_SIGNAL_SCHEMA.validate(
         out, func="reconstructedSignal", param="return", internal=True,
     )
@@ -166,7 +191,12 @@ def barometricAltitude(
         reference), validated against ``ALTITUDE_SCHEMA``.
     """
     prs = validate_prs(prs, func="barometricAltitude")
-    out = _barometric_altitude(prs, temperature_c=temperature_c)
+    out = pd.DataFrame({
+        "timestamp_ms": prs["timestamp_ms"].to_numpy(),
+        "altitude_m": pressure_to_altitude(
+            prs["pressure"].to_numpy(dtype=float), temperature_c=temperature_c,
+        ),
+    })
     return ALTITUDE_SCHEMA.validate(
         out, func="barometricAltitude", param="return", internal=True,
     )

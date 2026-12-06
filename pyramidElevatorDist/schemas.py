@@ -33,6 +33,7 @@ __all__ = [
     "FrameSchema",
     "ACC_SCHEMA",
     "GYRO_SCHEMA",
+    "MAG_SCHEMA",
     "PRS_SCHEMA",
     "RECONSTRUCTED_SIGNAL_SCHEMA",
     "ALTITUDE_SCHEMA",
@@ -196,6 +197,16 @@ GYRO_SCHEMA = FrameSchema(
     example=_XYZ_EXAMPLE,
 )
 
+#: Raw magnetometer input — same clock as ACC, x/y/z in µT.
+MAG_SCHEMA = FrameSchema(
+    name="magnetometer frame",
+    columns=(
+        ColumnSpec("timestamp_ms"),
+        ColumnSpec("x"), ColumnSpec("y"), ColumnSpec("z"),
+    ),
+    example=_XYZ_EXAMPLE,
+)
+
 #: Barometer input — epoch-ms timestamps + pressure in hPa.
 PRS_SCHEMA = FrameSchema(
     name="pressure frame",
@@ -227,7 +238,7 @@ ALTITUDE_SCHEMA = FrameSchema(
     allow_empty=True,
 )
 
-#: Output of ``Segmenter.detect`` — one row per detected ride; the ``*_ci``
+#: Output of ``SegmentationAlgorithm.detect`` — one row per detected ride; the ``*_ci``
 #: columns hold ``(lo, hi)`` tuples that collapse to zero width for
 #: deterministic algorithms.
 SEGMENTS_TABLE_SCHEMA = FrameSchema(

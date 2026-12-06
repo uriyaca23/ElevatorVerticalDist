@@ -1,4 +1,5 @@
-"""The package must be importable and runnable without any `src` module.
+"""The package must be importable and runnable without any `src` module,
+and without the app (`pyramidElevatorApp`) that ships next to it.
 
 Run in a subprocess so this test is meaningful even when other tests in the
 session already imported `src.*`.
@@ -10,7 +11,7 @@ import sys
 
 _IMPORT_ONLY = (
     "import sys, pyramidElevatorDist;"
-    "bad = [m for m in sys.modules if m == 'src' or m.startswith('src.')];"
+    "bad = [m for m in sys.modules if m.split('.')[0] in ('src', 'pyramidElevatorApp')];"
     "assert not bad, bad;"
     "print('ok')"
 )
@@ -34,11 +35,20 @@ acc = pd.DataFrame({"timestamp_ms": (t * 1000).astype("int64"),
                     "x": np.zeros(n), "y": np.zeros(n), "z": z})
 prs = pd.DataFrame({"timestamp_ms": (t * 1000).astype("int64"),
                     "pressure": 1013.25 - t * 0.001})
-P.findSegments(acc)
-P.predictSegment(acc, {"type": "up", "start_s": 19.0, "end_s": 33.0})
+for name in P.SegmentationAlgorithmFactory.names():
+    seg = P.SegmentationAlgorithmFactory.from_config(
+        P.SEGMENT_ALGORITHM_CONFIG(algorithm=name))
+    seg.findSegmentsInData({"accelerometer": acc, "barometer": prs})
+seg = P.SegmentationAlgorithmFactory.create("acc_template_match")
+seg.findSegmentInGivenInterval({"accelerometer": acc}, 19.0, 33.0)
+for name in P.PredictionAlgorithmFactory.names():
+    P.PredictionAlgorithmFactory.from_config(
+        P.PREDICT_ALGORITHM_CONFIG(algorithm=name)).predictSegment(
+        {"accelerometer": acc, "barometer": prs, "start_time": 19.0,
+         "end_time": 33.0, "direction": "up"})
 P.reconstructedSignal(acc)
 P.barometricAltitude(prs)
-bad = [m for m in sys.modules if m == 'src' or m.startswith('src.')]
+bad = [m for m in sys.modules if m.split('.')[0] in ('src', 'pyramidElevatorApp')]
 assert not bad, bad
 print('ok')
 """

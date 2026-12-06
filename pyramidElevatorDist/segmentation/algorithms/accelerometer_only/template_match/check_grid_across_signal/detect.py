@@ -17,19 +17,14 @@ Top-level wrapper :func:`predict_intervals` runs both and returns
 the editor UI and :func:`diagnose_window` can reuse it for inspection.
 
 All tunables live in :class:`DetectConfig`. Callers pass a config
-instance rather than mutating module globals.
-
-CLI (prints per-experiment counts, writes nothing — lives in the
-application repo, not in this package):
-    venv/bin/python -m src.segmentation.run_detector [--only <exp>]
+instance rather than mutating module globals; the registered segmentor
+(``TemplateMatchSegmenter``) builds it from its ``hyperparameters.yaml``.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
 import numpy as np
-
-from pyramidElevatorDist.utils.sensor_noise import get_phone_accel_noise_sigma
 
 from ..fit_elevator_parameters.common import (
     SMOOTH_SEC,
@@ -73,23 +68,9 @@ class DetectConfig:
 
     * ``w_min_s`` / ``w_max_s`` / ``n_w``  bounds + count of the half-width axis.
     * ``f_min`` / ``f_max`` / ``n_f``      bounds + count of the flat-fraction axis.
-
-    Phone-aware noise floor (opt-in via ``phone_model`` on
-    :func:`detect` / :func:`predict_intervals`):
-
-    * ``noise_sigma_multiplier`` — when a phone model is supplied, the
-      per-peak and per-pair ``|A|`` floors are lifted to
-      ``max(min_peak_abs_a, multiplier · σ_a)`` (and analogously for the
-      pair floor), where ``σ_a`` is the phone's accelerometer white-noise
-      σ at the session's sampling rate (see
-      :mod:`pyramidElevatorDist.utils.sensor_noise`). A multiplier of ~6 is a standard
-      "well above noise" gate. Hard-coded floors win when the phone is
-      unknown or noisier than expected — this is a tightening knob, not
-      a loosening one.
     """
     # Defaults below are the combined-best 1-D sweep winners
-    # (see ``scripts/sweep_acc_segmentation.py`` +
-    # ``elevator_reports/seg_acc_sweep/summary.json``).
+    # (``elevator_reports/seg_acc_sweep/summary.json``).
     r2_peak_thresh: float = 0.40
 
     min_peak_abs_a: float = 0.20
@@ -138,8 +119,6 @@ class DetectConfig:
     # then picks trapezoid-vs-triangle based on whichever (W, f) cell
     # gives the higher shared-shape R² — no separate branch needed.
     include_triangle_row: bool = True
-
-    noise_sigma_multiplier: float = 6.0
 
     # Scalar signal the matched filter scores against.
     #   "a_vert"         : signed gravity-projected vertical acceleration
@@ -257,36 +236,12 @@ def _same_sign_nms(
     return sorted(_one_sign(pos) + _one_sign(neg))
 
 
-def _apply_phone_noise_floor(
-    config: DetectConfig, phone_model: str, fs: float,
-) -> tuple[DetectConfig, float]:
-    """Tighten the amplitude floors to the phone's noise σ when known.
-
-    Returns ``(effective_config, sigma_a)``. When ``phone_model`` is
-    empty the config is returned unchanged and ``sigma_a = 0.0``.
-    """
-    if not phone_model:
-        return config, 0.0
-    sigma_a = float(get_phone_accel_noise_sigma(phone_model, fs))
-    floor = config.noise_sigma_multiplier * sigma_a
-    return replace(
-        config,
-        min_peak_abs_a=max(config.min_peak_abs_a, floor),
-        min_pair_abs_a=max(config.min_pair_abs_a, floor),
-    ), sigma_a
-
-
-def detect(
-    acc, config: DetectConfig = DEFAULT_CONFIG, phone_model: str = "",
-) -> dict | None:
+def detect(acc, config: DetectConfig = DEFAULT_CONFIG) -> dict | None:
     """Run detection stages 1–4. Returns the state dict or ``None`` if
     ``acc`` is empty/unusable.
 
-    When ``phone_model`` is provided, the ``|A|`` floors are tightened
-    to the phone's accelerometer noise σ (see
-    :func:`_apply_phone_noise_floor`); the resulting effective config is
-    echoed in ``state["config"]`` so downstream code and the editor UI
-    see exactly the thresholds used.
+    The config is echoed in ``state["config"]`` so downstream code and the
+    editor UI see exactly the thresholds used.
 
     Dict keys (everything the editor UI, :mod:`pair_filter` and
     :func:`diagnose_window` consume):
@@ -297,8 +252,7 @@ def detect(
       ``best_neg_A``
     * peak-pick:           ``best_r2_gated``, ``signs``, ``initial_peaks``,
       ``final_peaks``
-    * phone-aware:         ``phone_model``, ``sigma_a_m_s2``
-    * echo:                ``config`` — effective config after phone floor
+    * echo:                ``config``
     """
     if acc is None or acc.empty:
         return None
@@ -317,7 +271,6 @@ def detect(
         a_vert = _vertical_accel(ax_, ay_, az_, fs)
     a_smooth = _smooth(a_vert, fs, SMOOTH_SEC)
 
-    config, sigma_a = _apply_phone_noise_floor(config, phone_model, fs)
     grid_w_s = config.grid_w_s()
     grid_f = config.grid_f()
 
@@ -365,8 +318,6 @@ def detect(
         "grid_w_s": grid_w_s,
         "grid_f": grid_f,
         "config": config,
-        "phone_model": phone_model,
-        "sigma_a_m_s2": sigma_a,
     }
 
 
@@ -375,7 +326,7 @@ def detect(
 # --------------------------------------------------------------------------
 
 def predict_intervals(
-    acc, config: DetectConfig | None = None, phone_model: str = "",
+    acc, config: DetectConfig | None = None,
 ) -> tuple[list[dict], dict]:
     """Full pipeline. Returns ``(predictions, plotting_info)``.
 
@@ -386,15 +337,12 @@ def predict_intervals(
     * ``plotting_info`` — the detection state dict (see :func:`detect`);
       contains every intermediate the editor / :func:`diagnose_window`
       needs. Empty dict if ``acc`` is unusable.
-
-    ``phone_model`` (optional) enables the chip-spec-derived noise floor
-    on the ``|A|`` thresholds — see :func:`detect`.
     """
     cfg = config if config is not None else DEFAULT_CONFIG
-    state = detect(acc, cfg, phone_model=phone_model)
+    state = detect(acc, cfg)
     if state is None:
         return [], {}
-    # Use the effective (phone-aware) config that detect emitted.
+    # Use the config that detect emitted.
     predictions = pair_filter.predict_pairs(state, state["config"])
     return predictions, state
 

@@ -16,11 +16,25 @@ import numpy as np
 import pandas as pd
 import pytest
 
+import pyramidElevatorDist as P
+
 FS = 50.0
 T0_MS = 1_700_000_000_000  # arbitrary epoch anchor
 
 # Canonical synthetic-ride shape parameters (shared by tests).
 RIDE = dict(t_c1=20.0, t_c2=32.0, W=1.2, f=0.5, A=1.0)
+
+
+def segmentor(algorithm: str = "acc_template_match", **overrides):
+    """A segmentor built the public way: factory + config (+ overrides)."""
+    return P.SegmentationAlgorithmFactory.from_config(
+        P.SEGMENT_ALGORITHM_CONFIG(algorithm=algorithm, overrides=overrides))
+
+
+def predictor(algorithm: str = "trapezoid_accel", **overrides):
+    """A predictor built the public way: factory + config (+ overrides)."""
+    return P.PredictionAlgorithmFactory.from_config(
+        P.PREDICT_ALGORITHM_CONFIG(algorithm=algorithm, overrides=overrides))
 
 
 def trapezoid_pulse(t: np.ndarray, t_c: float, W: float, f: float,
@@ -61,9 +75,9 @@ def make_subthreshold_ride_acc(dur_s: float = 80.0) -> pd.DataFrame:
     The second pair's amplitude (0.25 m/s²) clears the per-peak floor
     (``min_peak_abs_a`` = 0.20) but not the pair floor
     (``min_pair_abs_a`` = 0.30), so the detector proposes no ride around
-    t = 55-65 s. A window there therefore drives
-    ``segmentor._detail_from_state`` down its ``_fit_fresh`` branch - the
-    one path :func:`findSegmentParameters` cannot reach via a detected ride.
+    t = 55-65 s. A window there therefore drives the template matcher's
+    ``_fit_interval`` down its ``_fit_fresh`` branch - the one path
+    ``findSegmentInGivenInterval`` cannot reach via a detected ride.
     """
     n = int(dur_s * FS)
     t = np.arange(n) / FS

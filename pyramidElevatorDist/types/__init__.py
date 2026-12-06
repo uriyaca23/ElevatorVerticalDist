@@ -1,53 +1,49 @@
 """Public typed models of the pyramidElevatorDist API.
 
-Segmentation results, prediction inputs/results, and the algorithm-internal
-dataclasses (:class:`PredictionOutput`, :class:`CalibrationSample`) for
-advanced users driving the ``Predictor`` dispatcher directly.
+* :mod:`.segmentation` — :class:`SegmentorInput` → :class:`SegmentorOutput`
+  (+ :class:`TrapezoidFit`, :class:`TrapezoidLobe`, :class:`SegmentGraphData`).
+* :mod:`.prediction` — :class:`PredictionInput` → :class:`PredictionOutput`
+  (+ :class:`TrapezoidShape`).
+* :mod:`.session` — what :mod:`pyramidElevatorDist.session` returns:
+  :class:`RidePrediction`, :class:`RideSummary`, :class:`SessionAnalysis`.
+* :mod:`.common` — the shared base model, array field types and
+  :data:`Direction`.
 """
-from ..prediction.algorithms.common.types import (  # noqa: F401
-    CalibrationSample,
-    PredictionOutput,
-)
-from .common import FloatArray1D, FloatArray2D, PyramidModel  # noqa: F401
+from .common import Direction, FloatArray1D, FloatArray2D, PyramidModel  # noqa: F401
 from .prediction import (  # noqa: F401
-    ALGORITHM_CHOICES,
-    DisplaySeries,
-    PredictionResult,
-    PredictionRow,
-    SegmentSpec,
-    TrapezoidOverride,
-    TrapezoidParams,
+    PredictionInput,
+    PredictionOutput,
+    TrapezoidShape,
 )
 from .segmentation import (  # noqa: F401
-    CorrelationCurves,
-    DetailedRideSegment,
-    DetailedSegmentsResult,
-    Heatmaps,
-    LobeFit,
-    RideSegment,
-    SegmentDetail,
-    SegmentParametersResult,
+    SegmentGraphData,
+    SegmentorInput,
+    SegmentorOutput,
+    TrapezoidFit,
+    TrapezoidLobe,
+)
+from .session import (  # noqa: F401
+    DirectionSource,
+    RidePrediction,
+    RideSummary,
+    SessionAnalysis,
 )
 
 __all__ = [
     "PyramidModel",
     "FloatArray1D",
     "FloatArray2D",
-    "LobeFit",
-    "Heatmaps",
-    "CorrelationCurves",
-    "SegmentDetail",
-    "RideSegment",
-    "DetailedRideSegment",
-    "DetailedSegmentsResult",
-    "SegmentParametersResult",
-    "ALGORITHM_CHOICES",
-    "SegmentSpec",
-    "TrapezoidParams",
-    "TrapezoidOverride",
-    "PredictionRow",
-    "PredictionResult",
-    "DisplaySeries",
+    "Direction",
+    "SegmentorInput",
+    "TrapezoidLobe",
+    "TrapezoidFit",
+    "SegmentGraphData",
+    "SegmentorOutput",
+    "TrapezoidShape",
+    "PredictionInput",
     "PredictionOutput",
-    "CalibrationSample",
+    "DirectionSource",
+    "RidePrediction",
+    "RideSummary",
+    "SessionAnalysis",
 ]

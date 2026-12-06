@@ -1,9 +1,10 @@
-# `check_grid_across_signal/` — whole-signal trapezoid detector + inspection UI
+# `check_grid_across_signal/` — whole-signal trapezoid detector
 
-Two files:
 * `detect.py` — detector algorithm (pure library — no I/O).
-* `editor.py` — Tkinter UI that runs the detector live against a loaded
-  experiment and lets you click around to understand what it did and why.
+* `pair_filter.py` — the pair stage (shared-shape joint fit + resolver).
+
+It runs inside the registered `acc_template_match` segmentor
+(`../segmenter.py`, `TemplateMatchSegmenter`).
 
 ---
 
@@ -91,8 +92,6 @@ Emit one dict per accepted pair (schema mirrors
 | `JOINT_R2_THRESH`| 0.85 | pair-stage joint R² threshold |
 | `MIN_PAIR_ABS_A` | 0.5 | pair-stage shared |A| threshold |
 
-Change a constant and re-Load the experiment in the editor — no caches to
-bust.
 
 ### Public API
 * `compute_predictions(acc_df) -> list[dict]` — pure function.
@@ -100,102 +99,3 @@ bust.
   the UI needs).
 * `diagnose_window(state, t_lo, t_hi, ride_type)` — for a time window,
   walks every threshold and returns a human-readable verdict.
-
----
-
-## 2. The editor UI (`editor.py`)
-
-Live tool — runs the detector on the loaded experiment, no
-`predictions.json`, no caches. Read-only; use `gt_editor.py` for GT edits.
-
-### Layout
-
-* **Left** — sensor panels (`altitude`, `velocity`, `a_vert`,
-  `acc_velocity`, `gyr`, `mag`). GT spans shaded faintly, accepted
-  prediction spans hatched on top in navy / purple.
-* **Right top** — two tables:
-  * **Predictions** — every pair accepted by the detector.
-  * **GT rides** — every GT `up` / `down` with a `matched` / `unmatched`
-    status against the predictions.
-* **Right bottom — detail panel** (three rows):
-  1. Two `(W, f)` R² heatmaps at the lobe centers (or at the best ± samples
-     inside a GT window).
-  2. Zoomed `a_vert` + `a_smooth` with the fitted trapezoid pair overlaid
-     in red.
-  3. **Signed-R² over time** (the diagnostic added for missed-peak
-     investigations — see next section).
-
-Above the detail figure: `Window ± (s)` spinbox + `×2` / `÷2` buttons.
-Controls how many seconds of padding the detail view renders on each side
-of the selection. Default 5 s. Widen it to see same-sign suppressors that
-fall outside the default view.
-
-### Signed-R² over time panel
-
-The bottom row of the detail panel answers the question
-*"why didn't the detector pick up this other pulse?"*.
-
-**Two lines:**
-
-| legend | color | definition |
-|--------|-------|------------|
-| `max R² (+)` | blue | `best_pos_r2(t)` — highest R² across the 450-cell grid among templates whose `A_hat > 0` at this sample |
-| `max R² (−)` | red  | `best_neg_r2(t)` — highest R² across the grid among templates whose `A_hat < 0` at this sample |
-
-Both are **max** operations — the `(+)` / `(−)` is a sign filter on the
-amplitude, not "max vs min". A sample that looks like an upward pulse
-lights up the blue line; downward, the red line. The dashed horizontal
-line is `R2_PEAK_THRESH`.
-
-**Colored dots = local maxima of the signed-R² traces.** The color tells
-you at which pipeline stage the peak was kept or dropped:
-
-| color       | tag                  | meaning |
-|-------------|----------------------|---------|
-| green       | `accepted`           | survived every stage and is one of the two lobes of an accepted prediction pair |
-| orange      | `unpaired (greedy)`  | made `final_peaks` but no pair involving it was accepted: either nothing cleared `JOINT_R2_THRESH`, or the stage-6 greedy gave its partner / interval to a higher-scoring pair |
-| purple      | `same-sign NMS`      | passed R² and \|A\| thresholds but another same-sign peak within `SAME_SIGN_MIN_GAP_S` (20 s) had higher R² and suppressed it at stage 4 |
-| dark purple | `NMS (local)`        | suppressed by the stage-3 small NMS (`NMS_RADIUS_S = 0.5 s`) — a duplicate of a stronger peak less than half a second away |
-| slate       | `lost to opp sign`   | signed R² is high at this sample, but the **unsigned** argmax picked the opposite sign — so this sign never entered stage-3 peak-pick. This is a common cause of missed pulses when the two lobes fight at the same sample |
-| grey        | `R²<thr`             | signed R² is below `R2_PEAK_THRESH` (0.80) |
-| light grey  | \|A\|<thr          | fitted \|amplitude\| is below `MIN_PEAK_ABS_A` (0.5 m/s²) |
-
-The legend in the panel lists **only the statuses present in the current
-window** to keep it compact.
-
-> **Gotcha.** The dot-finder only draws peaks inside the zoomed window,
-> but `same-sign NMS` runs over the whole session. A purple peak's
-> suppressor can live outside the view. Widen `Window ± (s)` until the
-> green/orange same-sign neighbor shows up.
-
-### Clicking
-
-* Click any left-panel interval → selects the prediction (top) or GT
-  band (behind) under the cursor; detail pane re-renders.
-* Click a **Predictions** row → heatmaps at the pair's lobe centers,
-  signal zoom with fitted trapezoids, signed-R² panel, verdict text
-  (accepted-pair summary).
-* Click a **GT Rides** row → heatmaps at the best +/− samples inside the
-  GT window (if any), signal zoom with those peaks marked, signed-R²
-  panel, verdict text that names the specific threshold each stage
-  failed on (`R²=0.78 < 0.85`, `|A|=0.34 < 0.50`,
-  `gap=45 s outside [0, 30]`, …).
-
-### Zoom / pan
-
-Same controls as `gt_editor.py`:
-* mouse wheel at cursor → zoom X (Shift+wheel → zoom Y)
-* `+` / `=` / `-` → zoom X around center; `0` → fit X to full signal
-* `Shift+←/→/↑/↓` → pan
-* top-bar `Fit` / `± Zoom X/Y` / `◀ X`, `X ▶`, `▼ Y`, `Y ▲` buttons
-  mirror the keyboard shortcuts
-
-### Running the editor
-
-```
-venv/bin/python src/segmentation/algorithms/accelerometer_only/\
-template_match/check_grid_across_signal/editor.py [exp_folder_name]
-```
-
-If `exp_folder_name` is provided, the editor auto-loads that experiment
-~50 ms after opening.

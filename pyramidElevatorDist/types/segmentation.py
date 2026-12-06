@@ -1,140 +1,128 @@
-"""Typed results of the public segmentation API.
+"""Typed input and output of the public segmentation API.
 
-Field sets mirror the detector core's dicts one-to-one (see
-``pair_filter.predict_pairs`` and ``segmentor._detail_from_state``) — the
-wrappers convert at the boundary, the algorithms are untouched.
+* :class:`SegmentorInput`  — the sensor streams of one recording session.
+* :class:`SegmentorOutput` — one elevator ride (detected or hand-marked),
+  with its trapezoid fit (:class:`TrapezoidFit`) and, on request, the arrays
+  an editor plots (:class:`SegmentGraphData`).
+
+Time convention: ``start_time`` / ``end_time`` are seconds relative to the
+first accelerometer sample (the barometer's first sample when no
+accelerometer is given). Resampling keeps the first timestamp, so the same
+numbers address the raw and the 50 Hz trace.
+
+Sensor frames are only *type*-checked here (``DataFrame`` or ``None``); their
+columns are validated against :mod:`pyramidElevatorDist.schemas` by the
+public functions and by each algorithm's ``verifyInput``, which know which
+streams they actually need.
 """
 from __future__ import annotations
 
-from typing import Any, Literal
+import pandas as pd
+from pydantic import field_validator, model_validator
 
-from pydantic import model_validator
-
-from .common import FloatArray1D, FloatArray2D, PyramidModel
+from .common import (
+    Direction,
+    FloatArray1D,
+    FloatArray2D,
+    PyramidModel,
+    frame_or_none,
+)
 
 __all__ = [
-    "LobeFit",
-    "Heatmaps",
-    "CorrelationCurves",
-    "SegmentDetail",
-    "RideSegment",
-    "DetailedRideSegment",
-    "DetailedSegmentsResult",
-    "SegmentParametersResult",
+    "SegmentorInput",
+    "TrapezoidLobe",
+    "TrapezoidFit",
+    "SegmentGraphData",
+    "SegmentorOutput",
 ]
 
 
-class LobeFit(PyramidModel):
-    """Best-matching trapezoid for one acceleration lobe."""
+class SegmentorInput(PyramidModel):
+    """The sensor streams of one session; every stream is optional.
 
-    t_c: float             #: lobe centre, seconds (trace-relative)
+    Each frame has ``timestamp_ms`` (Unix-epoch ms) plus ``x``, ``y``, ``z``
+    (accelerometer m/s², gyroscope rad/s, magnetometer µT) or ``pressure``
+    (barometer, hPa). The template-match detector needs ``accelerometer``;
+    ``gyroscope`` is used when an orientation reconstruction is requested.
+    """
+
+    accelerometer: pd.DataFrame | None = None
+    gyroscope: pd.DataFrame | None = None
+    magnetometer: pd.DataFrame | None = None
+    barometer: pd.DataFrame | None = None
+
+    check_frames = field_validator(
+        "accelerometer", "gyroscope", "magnetometer", "barometer",
+        mode="before",
+    )(frame_or_none)
+
+
+class TrapezoidLobe(PyramidModel):
+    """The best-matching trapezoid for one acceleration lobe."""
+
+    t_c: float             #: lobe centre, seconds (session-relative)
     a_peak: float          #: SIGNED peak amplitude, m/s²
     half_width_s: float    #: trapezoid half-width W, seconds
     frac_flat: float       #: plateau fraction f in [0, 1]
     r2_local: float        #: local R² over the ±W window (NaN when unknown)
 
 
-class Heatmaps(PyramidModel):
-    """Per-lobe R² heatmaps over the (W, f) template grid."""
+class TrapezoidFit(PyramidModel):
+    """The shared-shape trapezoid pulse pair matched to one ride."""
 
-    lobe1: FloatArray2D
-    lobe2: FloatArray2D
+    lobe1: TrapezoidLobe       #: the first lobe in time
+    lobe2: TrapezoidLobe
+    joint_r2_mean: float       #: shared-shape mean R² across both lobes
+    heatmap_energy: float      #: (W, f) grid support of the match
+
+
+class SegmentGraphData(PyramidModel):
+    """The arrays an editor plots for one ride.
+
+    ``heatmap_lobe1`` / ``heatmap_lobe2`` are the per-lobe R² over the
+    ``(grid_w_s, grid_f)`` template grid; ``correlation_t`` with
+    ``best_pos_r2`` / ``best_neg_r2`` are the whole-trace best positive /
+    negative template R² curves.
+    """
+
+    heatmap_lobe1: FloatArray2D
+    heatmap_lobe2: FloatArray2D
     grid_w_s: FloatArray1D
     grid_f: FloatArray1D
-
-    @model_validator(mode="after")
-    def _shapes_match(self) -> "Heatmaps":
-        want = (self.grid_w_s.size, self.grid_f.size)
-        for tag in ("lobe1", "lobe2"):
-            got = getattr(self, tag).shape
-            if got != want:
-                raise ValueError(
-                    f"heatmaps.{tag} has shape {got} but the grids imply "
-                    f"{want} (len(grid_w_s), len(grid_f))"
-                )
-        return self
-
-
-class CorrelationCurves(PyramidModel):
-    """Whole-trace best positive/negative template R² curves."""
-
-    t: FloatArray1D
+    correlation_t: FloatArray1D
     best_pos_r2: FloatArray1D
     best_neg_r2: FloatArray1D
 
     @model_validator(mode="after")
-    def _lengths_match(self) -> "CorrelationCurves":
-        n = self.t.size
+    def _shapes_match(self) -> "SegmentGraphData":
+        want = (self.grid_w_s.size, self.grid_f.size)
+        for name in ("heatmap_lobe1", "heatmap_lobe2"):
+            got = getattr(self, name).shape
+            if got != want:
+                raise ValueError(
+                    f"{name} has shape {got} but the grids imply {want} "
+                    f"(len(grid_w_s), len(grid_f))"
+                )
+        n = self.correlation_t.size
         if self.best_pos_r2.size != n or self.best_neg_r2.size != n:
             raise ValueError(
                 f"correlation arrays must share one length, got "
-                f"t={n}, best_pos_r2={self.best_pos_r2.size}, "
+                f"correlation_t={n}, best_pos_r2={self.best_pos_r2.size}, "
                 f"best_neg_r2={self.best_neg_r2.size}"
             )
         return self
 
 
-class SegmentDetail(PyramidModel):
-    """Full diagnostics for one marked interval — what the editor shows."""
+class SegmentorOutput(PyramidModel):
+    """One elevator ride.
 
-    ride_type: Literal["up", "down"]
-    t_start_s: float
-    t_end_s: float
-    lobe1: LobeFit
-    lobe2: LobeFit
-    joint_r2_mean: float       #: NaN when the detector had no joint fit
-    heatmap_energy: float      #: NaN when the detector had no joint fit
-    heatmaps: Heatmaps
-    correlation: CorrelationCurves
-
-
-class RideSegment(PyramidModel):
-    """One detected elevator ride."""
-
-    index: int                 #: position in the returned list
-    ride_type: Literal["up", "down"]
-    t_start_s: float           #: seconds, relative to acc[0]
-    t_end_s: float
-    duration_s: float
-    lobe1: LobeFit
-    lobe2: LobeFit
-    joint_r2_mean: float       #: shared-shape mean R² across both lobes
-    heatmap_energy: float      #: grid support of the match
-
-
-class DetailedRideSegment(RideSegment):
-    """A :class:`RideSegment` plus its precomputed editor detail.
-
-    ``detail`` is ``None`` for the rare ride whose window yields no usable
-    +/- lobe pair.
+    ``trapezoid_parameters`` is the detector's pulse-pair fit (always set by
+    the template-match detector). ``additional_graph_data`` is filled only
+    when asked for, since it carries whole-trace arrays.
     """
 
-    detail: SegmentDetail | None = None
-
-
-class DetailedSegmentsResult(PyramidModel):
-    """Everything one detector pass produced: the rides plus its raw state.
-
-    ``state`` is the detector's own working dict — ``t``, ``a_smooth``, the
-    ``best_pos_r2`` / ``best_neg_r2`` correlation curves, the ``(W, f)``
-    grids (``grid_w_s`` / ``grid_f``), the live ``DetectConfig`` under
-    ``config``, and ``t0_ms``. It carries numpy arrays and a config object,
-    so it is deliberately NOT JSON-serializable: consume it in-process (UI
-    plots, re-fits) rather than sending it over the wire.
-    """
-
-    segments: list[DetailedRideSegment]
-    state: dict[str, Any]
-
-
-class SegmentParametersResult(PyramidModel):
-    """One marked interval's trapezoid fit, plus the detector state.
-
-    Returned by :func:`~pyramidElevatorDist.findSegmentParameters`.
-    ``detail`` is ``None`` when the window holds no usable +/- lobe pair —
-    the trace was readable, the window simply had nothing to fit. ``state``
-    is the same dict :class:`DetailedSegmentsResult` carries.
-    """
-
-    detail: SegmentDetail | None
-    state: dict[str, Any]
+    start_time: float
+    end_time: float
+    direction: Direction
+    trapezoid_parameters: TrapezoidFit | None = None
+    additional_graph_data: SegmentGraphData | None = None

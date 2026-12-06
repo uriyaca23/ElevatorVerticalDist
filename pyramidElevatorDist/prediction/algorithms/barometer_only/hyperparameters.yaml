@@ -1,0 +1,6 @@
+# Hyperparameters of this algorithm, loaded when it is built. Each field is
+# documented on pyramidElevatorDist.prediction.algorithms.configTypes.BarometerHeightDiffConfig.
+time_col: timestamp_ms
+pressure_col: pressure
+p0_hpa: 1013.25
+edge_avg_samples: 1

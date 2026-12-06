@@ -12,7 +12,8 @@ Strategy:
      √(N³ / 12).
   5. Conformal multiplier on top of σ_pos.
 
-See :mod:`.estimator` for the public :class:`ZuptAccelEstimator` class.
+See :mod:`.estimator` for :class:`ZuptAccelEstimator`; its hyperparameters
+are in ``hyperparameters.yaml`` next to it.
 """
 
 from pyramidElevatorDist.prediction.algorithms.configTypes import ZuptAccelConfig

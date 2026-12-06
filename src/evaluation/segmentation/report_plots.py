@@ -18,7 +18,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
-from pyramidElevatorDist.segmentation.algorithms.metrics import IntervalPredictionMetrics
+from pyramidElevatorDist.metrics import IntervalPredictionMetrics
 from pyramidElevatorDist.physics import calculate_velocity_from_accelerometer
 
 
@@ -307,7 +307,7 @@ def _classify_match(
     (>=1 s OR >=30 % of the shorter interval), keeping per-ride labels
     aligned with the aggregate failure-mode counts.
     """
-    from pyramidElevatorDist.segmentation.algorithms.metrics.metrics import (
+    from pyramidElevatorDist.metrics.metrics import (
         DEFAULT_MIN_OVERLAP_FRAC, DEFAULT_MIN_OVERLAP_S, _intervals_match,
     )
     gt_to: list[list[int]] = [[] for _ in gt_rides]
@@ -357,8 +357,7 @@ def per_experiment_timeline(
 ) -> None:
     """Acc magnitude + smoothed velocity, with GT shading and pred bands.
 
-    GT intervals are shaded behind the trace using the same colour map
-    as :func:`src.plotting.experiment_overview.plot_experiment_overview`.
+    GT intervals are shaded behind the trace (up / down colour map).
     Predicted intervals are drawn as coloured bands above the upper axes,
     coloured by their match status (clean / fp / pred_merged / split).
     Each clean match is annotated with its IoU.
@@ -622,7 +621,10 @@ def reject_reason_bar(
                 return f"{key} below floor"
         return first[:40]
 
-    counts = sub["pair_reject_flags"].apply(_bucket).value_counts()
+    # Stable sort: ties keep first-appearance order on pandas 2.x and 3.x alike
+    # (plain value_counts() orders ties arbitrarily before pandas 3).
+    counts = (sub["pair_reject_flags"].apply(_bucket).value_counts(sort=False)
+              .sort_values(ascending=False, kind="stable"))
     counts = counts.head(top_n)
 
     fig, ax = plt.subplots(figsize=(8.5, 4.5))

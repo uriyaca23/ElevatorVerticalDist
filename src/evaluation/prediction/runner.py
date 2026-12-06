@@ -1,4 +1,4 @@
-"""Run a ``Predictor`` over a list of ``SegmentRecord``s and collect
+"""Run a prediction algorithm over a list of ``SegmentRecord``s and collect
 :class:`PredictionOutput` + :class:`CalibrationSample` entries.
 """
 
@@ -11,9 +11,10 @@ import pandas as pd
 
 from pyramidElevatorDist.prediction.algorithms import (
     CalibrationSample,
-    PredictionOutput,
-    Predictor,
+    PredictionAlgorithm,
 )
+from pyramidElevatorDist.prediction.algorithms.base import window_output
+from pyramidElevatorDist.types import PredictionOutput
 from .dataset import SegmentRecord
 
 
@@ -27,24 +28,23 @@ class RecordPrediction:
 
     @property
     def abs_error(self) -> float:
-        return abs(self.output.height_diff - self.record.true_dh)
+        return abs(self.output.height_m - self.record.true_dh)
 
     @property
     def covered(self) -> bool:
-        return self.abs_error <= self.output.ci_half_width
+        return self.abs_error <= self.output.ci_m
 
 
 def run_predictions(
-    predictor: Predictor,
+    algorithm: PredictionAlgorithm,
     records: Iterable[SegmentRecord],
     verbose: bool = False,
 ) -> list[RecordPrediction]:
     preds: list[RecordPrediction] = []
     for i, rec in enumerate(records):
         try:
-            out = predictor.predict(
+            out = algorithm.predictWindow(
                 rec.acc,
-                phone_model=rec.phone,
                 pre=rec.pre_acc,
                 post=rec.post_acc,
                 gyro=rec.gyr,
@@ -52,12 +52,11 @@ def run_predictions(
                 post_gyro=rec.post_gyr,
             )
         except Exception as e:
-            out = PredictionOutput(
-                height_diff=0.0, ci_half_width=float("inf"),
-                theoretical_sigma=float("inf"), accepted=False,
-                quality_score=10.0,
+            out = window_output(
+                height_m=0.0, ci_m=float("inf"), sigma_m=float("inf"),
+                accepted=False, score=10.0,
                 reject_reason=f"exception_{type(e).__name__}",
-                meta={"error": str(e)},
+                graph_data={"error": str(e)},
             )
         preds.append(RecordPrediction(record=rec, output=out))
         if verbose and (i + 1) % 50 == 0:
@@ -86,17 +85,17 @@ def collect_predictions(preds: list[RecordPrediction]) -> pd.DataFrame:
             "true_dh": rec.true_dh,
             "signal_clear": rec.signal_clear,
             "experiment_type": rec.experiment_type,
-            "pred_dh": out.height_diff,
-            "ci_half_width": out.ci_half_width,
-            "theoretical_sigma": out.theoretical_sigma,
+            "pred_dh": out.height_m,
+            "ci_half_width": out.ci_m,
+            "theoretical_sigma": out.sigma_m,
             "accepted": out.accepted,
-            "quality_score": out.quality_score,
+            "quality_score": out.score,
             "reject_reason": out.reject_reason,
-            "mode": (out.meta or {}).get("mode", ""),
-            "pair_r2": (out.meta or {}).get("pair_r2"),
-            "joined_r2": (out.meta or {}).get("joined_r2"),
-            "abs_error": abs(out.height_diff - rec.true_dh),
-            "covered": abs(out.height_diff - rec.true_dh) <= out.ci_half_width,
+            "mode": out.additional_graph_data.get("mode", ""),
+            "pair_r2": out.additional_graph_data.get("pair_r2"),
+            "joined_r2": out.additional_graph_data.get("joined_r2"),
+            "abs_error": abs(out.height_m - rec.true_dh),
+            "covered": abs(out.height_m - rec.true_dh) <= out.ci_m,
         })
     return pd.DataFrame(rows)
 
@@ -104,11 +103,11 @@ def collect_predictions(preds: list[RecordPrediction]) -> pd.DataFrame:
 def to_calibration_samples(preds: list[RecordPrediction]) -> list[CalibrationSample]:
     return [
         CalibrationSample(
-            predicted_dh=rp.output.height_diff,
+            predicted_dh=rp.output.height_m,
             true_dh=rp.record.true_dh,
-            theoretical_sigma=rp.output.theoretical_sigma,
+            theoretical_sigma=rp.output.sigma_m,
             accepted=rp.output.accepted,
-            quality_score=rp.output.quality_score,
+            quality_score=rp.output.score,
             signal_clear=rp.record.signal_clear,
             exp_name=rp.record.exp_name,
             segment_idx=rp.record.seg_idx,

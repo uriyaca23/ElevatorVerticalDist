@@ -10,7 +10,7 @@ from pathlib import Path
 
 import numpy as np
 
-from pyramidElevatorDist.segmentation.algorithms.metrics import IntervalPredictionMetrics
+from pyramidElevatorDist.metrics import IntervalPredictionMetrics
 
 
 def _cdf_plot(

@@ -88,7 +88,7 @@ def build_segment_records(
 
     acc = sensors["ACC"]
     # Gyroscope for the same windows (carried raw; reconstruction, if any,
-    # happens inside Predictor.predict). None when the phone logged no gyro.
+    # happens inside predictWindow). None when the phone logged no gyro.
     gyr = sensors.get("GYR")
     exp_type = load_experiment_index().get(exp_name, {}).get("experiment_type", "")
 

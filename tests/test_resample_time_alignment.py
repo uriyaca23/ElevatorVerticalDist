@@ -11,7 +11,7 @@ was stamped onto, warping time linearly — a sharp feature at 1150 s drifted to
 import numpy as np
 import pandas as pd
 
-from src.data.loader.pipeline import _resample_sensor_to_hz
+from pyramidElevatorDist.utils.resampling import _resample_sensor_to_hz
 
 
 def _spiked_frame(true_hz: float, duration_s: float, spike_times_s):

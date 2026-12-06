@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Mapping, Optional
 
 import numpy as np
 import pandas as pd
+from pydantic import BaseModel
 
 from pyramidElevatorDist.utils.accelerometer_utils import (
     estimate_gravity_stationary,
@@ -17,7 +18,7 @@ from pyramidElevatorDist.utils.accelerometer_utils import (
     zupt_integrate,
 )
 from pyramidElevatorDist.utils.conformal import ConformalCalibrator
-from pyramidElevatorDist.utils.sensor_noise import get_phone_accel_noise_sigma
+from pyramidElevatorDist.utils.sensor_noise import accel_noise_sigma
 from .pulse_pair import (
     GRID_W_S,
     fit_joined_pulse,
@@ -29,8 +30,10 @@ from .pulse_pair import (
     theoretical_sigma_height_joined,
     trapezoid_kernel,
 )
-from ...common.types import CalibrationSample, PredictionOutput
-from ...configTypes import TrapezoidAccelConfig
+from pyramidElevatorDist.types.prediction import PredictionInput, PredictionOutput
+from ...base import CalibrationSample, PredictionAlgorithm, window_output
+from ...configTypes import PredictAlgorithm, TrapezoidAccelConfig
+from ...factory import PredictionAlgorithmFactory
 from .quality import assess as quality_assess
 
 
@@ -41,10 +44,11 @@ class _SegInp:
     fs: float
     pre_ax: np.ndarray; pre_ay: np.ndarray; pre_az: np.ndarray
     post_ax: np.ndarray; post_ay: np.ndarray; post_az: np.ndarray
-    phone: str
+    t_ms: np.ndarray = field(default_factory=lambda: np.array([]))  #: epoch ms of t_sec
 
 
-class TrapezoidAccelEstimator:
+@PredictionAlgorithmFactory.register(PredictAlgorithm.TRAPEZOID_ACCEL)
+class TrapezoidAccelEstimator(PredictionAlgorithm):
     """Shared-shape trapezoid-pulse-pair accelerometer Δh estimator.
 
     Pipeline per segment:
@@ -67,7 +71,13 @@ class TrapezoidAccelEstimator:
       7. Quality filter produces accept/reject + quality score.
       8. Conformal multiplier (fit at calibration time) converts the
          theoretical σ into a 90% CI half-width.
+
+    A manual trapezoid shape (``parameters`` / ``PredictionInput.parameters``)
+    replaces the fitted (W, f, |A|) while keeping the fitted lobe centres.
     """
+
+    HYPERPARAMETERS_PATH = Path(__file__).with_name("hyperparameters.yaml")
+    CONFIG_MODEL = TrapezoidAccelConfig
 
     # Committed conformal calibration for this algorithm, living next to
     # the code as an algorithm "setting". Auto-loaded at construction so
@@ -75,8 +85,9 @@ class TrapezoidAccelEstimator:
     # overwritten in place by ``evaluateOnData --calibrate``.
     CALIBRATION_PATH = Path(__file__).with_name("calibration.json")
 
-    def __init__(self, config: TrapezoidAccelConfig | None = None):
-        self.config = config or TrapezoidAccelConfig()
+    def __init__(self, config: TrapezoidAccelConfig | None = None,
+                 **kwargs: Any):
+        super().__init__(config, **kwargs)
         self.conformal = ConformalCalibrator(
             alpha=self.config.alpha,
             bin_min_count=self.config.ci_bin_min_count,
@@ -97,18 +108,56 @@ class TrapezoidAccelEstimator:
                     f"file falls back to the uncalibrated theoretical CI."
                 ) from exc
 
-    def save(self, path: Path | str | None = None) -> None:
+    def save_calibration(self, path: Path | str | None = None) -> None:
         self.conformal.save(path or self.CALIBRATION_PATH)
 
-    def load(self, path: Path | str | None = None) -> None:
+    def load_calibration(self, path: Path | str | None = None) -> None:
         self.conformal = ConformalCalibrator.load(path or self.CALIBRATION_PATH)
+
+    # ------------------------------------------------------------------
+    # PredictionAlgorithm interface
+    # ------------------------------------------------------------------
+    def verifyInput(self, data: PredictionInput, *,
+                    func: str = "TrapezoidAccelEstimator.verifyInput") -> None:
+        """Needs ``accelerometer``; ``gyroscope`` and ``parameters`` are
+        optional."""
+        self._verify_accelerometer_input(data, func=func)
+
+    def _predict_segment(self, data: PredictionInput) -> PredictionOutput:
+        """Trapezoid Δh for the ride, with ``data.parameters`` (when given)
+        as the manual shape override."""
+        return self._predict_accelerometer_segment(data)
+
+    def predictWindow(
+        self,
+        ride: pd.DataFrame,
+        *,
+        pre: Optional[pd.DataFrame] = None,
+        post: Optional[pd.DataFrame] = None,
+        gyro: Optional[pd.DataFrame] = None,
+        pre_gyro: Optional[pd.DataFrame] = None,
+        post_gyro: Optional[pd.DataFrame] = None,
+        parameters: Mapping[str, Any] | BaseModel | None = None,
+    ) -> PredictionOutput:
+        """Resample / reconstruct the windows (when configured), then fit.
+
+        ``parameters`` — a mapping or model with ``W``, ``f``, ``abs_A``
+        (and optionally ``mode``) — is the manual shape override.
+        """
+        ride, pre, post = self._prepare_windows(
+            ride, pre, post, gyro, pre_gyro, post_gyro,
+        )
+        override = (parameters.model_dump() if isinstance(parameters, BaseModel)
+                    else parameters)
+        return self._estimate(ride, pre=pre, post=post,
+                              trapezoid_override=override)
 
     # ------------------------------------------------------------------
     # Segment plumbing (same shape as the ZUPT estimator so the two can
     # be called interchangeably by the evaluation runner)
     # ------------------------------------------------------------------
     def _extract(
-        self, ride: pd.DataFrame, phone: str,
+        self, ride: pd.DataFrame,
         pre: Optional[pd.DataFrame], post: Optional[pd.DataFrame],
     ) -> _SegInp:
         c = self.config
@@ -135,8 +184,7 @@ class TrapezoidAccelEstimator:
         return _SegInp(
             ax=ax, ay=ay, az=az, t_sec=t_sec, fs=fs,
             pre_ax=pax, pre_ay=pay, pre_az=paz,
-            post_ax=qax, post_ay=qay, post_az=qaz,
-            phone=phone or c.default_phone,
+            post_ax=qax, post_ay=qay, post_az=qaz, t_ms=t_ms,
         )
 
     def _vertical(self, inp: _SegInp) -> tuple[np.ndarray, str]:
@@ -217,20 +265,19 @@ class TrapezoidAccelEstimator:
     # ------------------------------------------------------------------
     # Per-segment prediction
     # ------------------------------------------------------------------
-    def predict_segment(
-        self, ride: pd.DataFrame, phone_model: str = "",
+    def _estimate(
+        self, ride: pd.DataFrame,
         pre: Optional[pd.DataFrame] = None, post: Optional[pd.DataFrame] = None,
-        trapezoid_override: Optional[dict] = None,
+        trapezoid_override: Optional[Mapping[str, Any]] = None,
     ) -> PredictionOutput:
         c = self.config
-        inp = self._extract(ride, phone_model, pre, post)
+        inp = self._extract(ride, pre, post)
 
         if inp.ax.size < c.min_segment_samples:
-            return PredictionOutput(
-                height_diff=0.0, ci_half_width=math.inf,
-                theoretical_sigma=math.inf, accepted=False,
-                quality_score=10.0, reject_reason="segment_too_short",
-                meta={"n_samples": int(inp.ax.size)},
+            return window_output(
+                height_m=0.0, ci_m=math.inf, sigma_m=math.inf,
+                accepted=False, score=10.0, reject_reason="segment_too_short",
+                graph_data={"n_samples": int(inp.ax.size)},
             )
 
         # ---- Vertical projection + (optional) detrend + smooth ----
@@ -302,11 +349,11 @@ class TrapezoidAccelEstimator:
         # Sensor noise + median dt — needed by every downstream sigma
         # path (override, ZUPT fallback, full pipeline). Hoisted above
         # the override block so they're defined before any return.
-        sigma_a_datasheet = get_phone_accel_noise_sigma(inp.phone, inp.fs)
+        sigma_a_datasheet = accel_noise_sigma(inp.fs)
         dt_sec = float(np.median(np.diff(inp.t_sec))) if inp.t_sec.size > 1 else 1.0 / inp.fs
 
         # ---- Manual trapezoid override ----
-        # The Streamlit UI lets the user mark one lobe as corrupted (so
+        # A UI can let the user mark one lobe as corrupted (so
         # the corrupt lobe inherits the clean lobe's (W, f, |A|)) or edit
         # the shared shape directly. When that override is supplied we
         # trust the detector-found t_c1, t_c2, sign and replace only the
@@ -378,14 +425,14 @@ class TrapezoidAccelEstimator:
                     "a_template": a_template_ov,
                     "t_sec": inp.t_sec,
                 }
-                return PredictionOutput(
-                    height_diff=float(height_diff),
-                    ci_half_width=float(ci),
-                    theoretical_sigma=float(theo_sigma),
+                return window_output(
+                    height_m=float(height_diff),
+                    ci_m=float(ci),
+                    sigma_m=float(theo_sigma),
                     accepted=True,
-                    quality_score=1.0,
+                    score=1.0,
                     reject_reason="manual_override",
-                    meta=meta_ov,
+                    graph_data=meta_ov,
                 )
 
         # ---- ZUPT fallback ----
@@ -413,14 +460,14 @@ class TrapezoidAccelEstimator:
                     height_diff = zupt_height
                     ci = self.conformal.half_width(theo_sigma, abs(height_diff))
                     ci = max(c.ci_absolute_floor_m, min(ci, c.ci_absolute_cap_m))
-                    return PredictionOutput(
-                        height_diff=float(height_diff),
-                        ci_half_width=float(ci),
-                        theoretical_sigma=float(theo_sigma),
+                    return window_output(
+                        height_m=float(height_diff),
+                        ci_m=float(ci),
+                        sigma_m=float(theo_sigma),
                         accepted=False,  # ZUPT fallback isn't trusted blindly
-                        quality_score=5.0,
+                        score=5.0,
                         reject_reason="zupt_fallback_both_fits_failed",
-                        meta={
+                        graph_data={
                             "vert_method": vert_method,
                             "mode": mode,
                             "zupt_height": zupt_height,
@@ -607,15 +654,17 @@ class TrapezoidAccelEstimator:
             "a_smooth": a_smooth,
             "a_template": a_template,
             "t_sec": inp.t_sec,
+            # The same samples as Unix-epoch ms, to place the fit in time.
+            "timestamp_ms": inp.t_ms,
         }
-        return PredictionOutput(
-            height_diff=float(height_diff),
-            ci_half_width=float(ci),
-            theoretical_sigma=float(theo_sigma),
+        return window_output(
+            height_m=float(height_diff),
+            ci_m=float(ci),
+            sigma_m=float(theo_sigma),
             accepted=bool(q.accept),
-            quality_score=float(q.quality_score),
+            score=float(q.quality_score),
             reject_reason=q.reject_reason,
-            meta=meta,
+            graph_data=meta,
         )
 
     # ------------------------------------------------------------------

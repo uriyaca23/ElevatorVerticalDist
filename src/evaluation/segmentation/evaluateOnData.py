@@ -18,41 +18,33 @@ GT ride cannot be attributed to a noise class. ``--kind`` / ``--source``
 Typical usage::
 
     # 1. Defaults: every source, train+test
-    venv/bin/python -m src.evaluation.segmentation.evaluateOnData
+    uv run python -m src.evaluation.segmentation.evaluateOnData
 
     # 2. One source only
-    venv/bin/python -m src.evaluation.segmentation.evaluateOnData \\
+    uv run python -m src.evaluation.segmentation.evaluateOnData \\
         --source experiment
 
-    # 3. Two sources (Ido + real-world, skip lab experiments)
-    venv/bin/python -m src.evaluation.segmentation.evaluateOnData \\
-        --source ido --source real_world
+    # 3. Train only / test only
+    uv run python -m src.evaluation.segmentation.evaluateOnData --kind train
+    uv run python -m src.evaluation.segmentation.evaluateOnData --kind test
 
-    # 4. Train only / test only
-    venv/bin/python -m src.evaluation.segmentation.evaluateOnData --kind train
-    venv/bin/python -m src.evaluation.segmentation.evaluateOnData --kind test
-
-    # 5. Test split, Ido source
-    venv/bin/python -m src.evaluation.segmentation.evaluateOnData \\
-        --kind test --source ido
-
-    # 6. Drop a known-bad experiment
-    venv/bin/python -m src.evaluation.segmentation.evaluateOnData \\
+    # 4. Drop a known-bad experiment
+    uv run python -m src.evaluation.segmentation.evaluateOnData \\
         --source experiment \\
         --exclude UriyaCohenEliya_BarIlan2Herzelia_Pixel10_24-3-2026
 
-    # 7. Whitelist a couple of experiments
-    venv/bin/python -m src.evaluation.segmentation.evaluateOnData \\
+    # 5. Whitelist a couple of experiments
+    uv run python -m src.evaluation.segmentation.evaluateOnData \\
         --include eyalyakir_milleniumHotel_SamsungSM-A235F_15-04-2026_exp1 \\
                   UriyaCohenEliya_milleniumHotel_GooglePixel10_15-04-2026_exp1
 
-    # 8. Custom output root + stable run name (no timestamp)
-    venv/bin/python -m src.evaluation.segmentation.evaluateOnData \\
+    # 6. Custom output root + stable run name (no timestamp)
+    uv run python -m src.evaluation.segmentation.evaluateOnData \\
         --source experiment \\
         --out-root /tmp/seg_eval --run-name source_experiment_only
 
-    # 9. Run a different detector (e.g. the pressure-filter fallback)
-    venv/bin/python -m src.evaluation.segmentation.evaluateOnData \\
+    # 7. Run a different detector (e.g. the pressure-filter fallback)
+    uv run python -m src.evaluation.segmentation.evaluateOnData \\
         --algorithm pressure_filter
 
 Each invocation writes a self-describing directory
@@ -89,7 +81,8 @@ from pyramidElevatorDist.segmentation.algorithms.configTypes import (
     SEGMENT_ALGORITHM_CONFIG,
     SegmentAlgorithm,
 )
-from pyramidElevatorDist.segmentation.algorithms.metrics import IntervalPredictionMetrics
+from src.evaluation.research_settings import research_overrides
+from pyramidElevatorDist.metrics import IntervalPredictionMetrics
 
 from . import evaluator, plots as live_plots, report_plots
 
@@ -440,9 +433,10 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
 
+    algorithm = SegmentAlgorithm(args.algorithm)
     cfg = SEGMENT_ALGORITHM_CONFIG(
-        algorithm=SegmentAlgorithm(args.algorithm),
-        reconstruct=args.reconstruct,
+        algorithm=algorithm,
+        overrides=research_overrides(algorithm, reconstruct=args.reconstruct),
     )
     if args.reconstruct != "none":
         print(f"orientation reconstruction: {args.reconstruct}")
@@ -473,7 +467,7 @@ def main(argv: list[str] | None = None) -> int:
             "algorithm": cfg.algorithm.value,
             "config_path": str(cfg.config_path),
             "overrides": cfg.overrides,
-            "reconstruct": cfg.reconstruct,
+            "reconstruct": args.reconstruct,
             "active_params": cfg.load_params(),
         },
         "experiments": {

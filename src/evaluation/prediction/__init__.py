@@ -2,7 +2,7 @@
 
 ``run_evaluation.py`` at the repo root is the legacy pipeline-v4
 entry point. This module hosts the new harness tailored to the
-:class:`Predictor` class, train/test split via the experiment
+prediction algorithms' ``predictWindow``, train/test split via the experiment
 metadata, per-segment conformal calibration, and a blind-test
 convention where the test pass is produced only once at the end.
 """

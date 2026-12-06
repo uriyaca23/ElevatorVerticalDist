@@ -5,7 +5,7 @@ Boxes are laid out right-to-left (Hebrew reading order):
 The two middle stages (segmentation, prediction) carry a callout marking them as
 steps where the operator may have to intervene (the pipeline is not fully autonomous).
 
-Run with: venv/bin/python docs/latex/make_pipeline_diagram.py
+Run with: uv run python docs/latex/make_pipeline_diagram.py
 """
 import matplotlib
 matplotlib.use("Agg")

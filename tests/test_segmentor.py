@@ -1,87 +1,102 @@
-"""findSegments / findSegmentParameters reproduce the current pipeline."""
+"""The template-match segmentor's typed methods reproduce its detector."""
 from __future__ import annotations
 
 import numpy as np
 
-from pyramidElevatorDist._orchestration import segment as _core_segment
-
-from pyramidElevatorDist.segmentor import findSegments, findSegmentParameters
+from pyramidElevatorDist import (
+    SEGMENT_ALGORITHM_CONFIG,
+    SegmentationAlgorithmFactory,
+    SegmentorOutput,
+)
 from pyramidElevatorDist.segmentation.algorithms.accelerometer_only.template_match.check_grid_across_signal import (  # noqa: E501
     detect as _detect,
 )
-from pyramidElevatorDist.types.segmentation import RideSegment, SegmentDetail
 
 from .conftest import deep_equal
 
 
-def test_findSegments_matches_core(acc):
-    # resample=False: pin the package façade to the shared core on the same
-    # raw acc (the core does not resample by default). The resample path is
-    # covered separately.
-    got = findSegments(acc, resample=False)
-    expected, _state, _t0 = _core_segment(acc)
-    assert len(got) == len(expected) > 0
-    deep_equal([g.model_dump() for g in got], expected)
+def _segmentor(**overrides):
+    """The deployed template matcher (|a| - g); ``resample_hz=None`` pins the
+    typed methods to the detector on the same raw acc. The resample path is
+    covered separately."""
+    return SegmentationAlgorithmFactory.from_config(SEGMENT_ALGORITHM_CONFIG(
+        algorithm="acc_template_match", overrides=overrides,
+    ))
 
 
-def test_findSegments_schema(acc):
-    segs = findSegments(acc)
-    for s in segs:
-        assert isinstance(s, RideSegment)
-        assert s.ride_type in ("up", "down")
-        assert s.duration_s == s.t_end_s - s.t_start_s
-        for lobe in (s.lobe1, s.lobe2):
+def test_findSegmentsInData_matches_the_detector(acc):
+    seg = _segmentor(resample_hz=None)
+    got = seg.findSegmentsInData({"accelerometer": acc})
+    rides, _state = seg.detect_raw(acc)
+    assert len(got) == len(rides) > 0
+    for g, r in zip(got, rides):
+        assert g.direction == r["ride_type"]
+        deep_equal(g.start_time, r["t_start_s"])
+        deep_equal(g.end_time, r["t_end_s"])
+        fit = g.trapezoid_parameters
+        deep_equal(fit.lobe1.model_dump(), r["lobe1"])
+        deep_equal(fit.lobe2.model_dump(), r["lobe2"])
+        deep_equal(fit.joint_r2_mean, r["joint_r2_mean"])
+        deep_equal(fit.heatmap_energy, r["heatmap_energy"])
+
+
+def test_detect_is_the_same_rides_as_a_table(acc):
+    seg = _segmentor(resample_hz=None)
+    table = seg.detect(acc)
+    rides = seg.findSegmentsInData({"accelerometer": acc})
+    assert len(table) == len(rides)
+    for row, ride in zip(table.itertuples(index=False), rides):
+        deep_equal(row.start_ci[0], ride.start_time)
+        deep_equal(row.end_ci[0], ride.end_time)
+        assert row.type == ride.direction
+
+
+def test_findSegmentsInData_schema(acc):
+    for s in _segmentor().findSegmentsInData({"accelerometer": acc}):
+        assert isinstance(s, SegmentorOutput)
+        assert s.direction in ("up", "down")
+        assert s.end_time > s.start_time
+        for lobe in (s.trapezoid_parameters.lobe1, s.trapezoid_parameters.lobe2):
             for field in ("t_c", "a_peak", "half_width_s", "frac_flat",
                           "r2_local"):
                 assert isinstance(getattr(lobe, field), float)
 
 
-def test_findSegmentParameters_matches_detector_fit(acc):
+def test_interval_matches_detector_fit(acc):
     """For a detected ride, the returned lobe params and heatmaps must match
-    the detector's own fit (what the editor displays)."""
-    # resample=False throughout so segs, the detector state, and the param
-    # fit all share the raw acc time base.
-    segs = findSegments(acc, resample=False)
-    assert segs, "fixture produced no segments"
-
-    # Recompute the canonical detector state once, the same way the package
-    # does internally (config.json-driven), to derive the expected heatmaps.
-    from pyramidElevatorDist._orchestration import _segment_cfg
-    cfg = _segment_cfg()
-    state = _detect.detect(acc, cfg)
+    the detector's own fit (what an editor displays)."""
+    seg = _segmentor(resample_hz=None)
+    rides = seg.findSegmentsInData({"accelerometer": acc})
+    assert rides, "fixture produced no segments"
+    _rides, state = seg.detect_raw(acc)
     t_arr = np.asarray(state["t"])
 
-    for seg in segs[:5]:
-        out = findSegmentParameters(acc, seg.t_start_s, seg.t_end_s,
-                                    ride_type=seg.ride_type, resample=False)
-        res = out.detail
-        assert isinstance(res, SegmentDetail)
-        # Lobe parameters identical to the detector's prediction.
-        deep_equal(res.lobe1.model_dump(), seg.lobe1.model_dump())
-        deep_equal(res.lobe2.model_dump(), seg.lobe2.model_dump())
-        deep_equal(res.joint_r2_mean, seg.joint_r2_mean)
-        deep_equal(res.heatmap_energy, seg.heatmap_energy)
+    for ride in rides[:5]:
+        out = seg.findSegmentInGivenInterval(
+            {"accelerometer": acc}, ride.start_time, ride.end_time,
+            direction=ride.direction,
+        )
+        assert isinstance(out, SegmentorOutput)
+        deep_equal(out.trapezoid_parameters.model_dump(),
+                   ride.trapezoid_parameters.model_dump())
 
-        # Heatmaps equal detect.heatmap_at at the lobe centres.
-        for lobe, heat in ((res.lobe1, res.heatmaps.lobe1),
-                           (res.lobe2, res.heatmaps.lobe2)):
+        g = out.additional_graph_data
+        for lobe, heat in ((out.trapezoid_parameters.lobe1, g.heatmap_lobe1),
+                           (out.trapezoid_parameters.lobe2, g.heatmap_lobe2)):
             i = int(np.clip(np.argmin(np.abs(t_arr - lobe.t_c)),
                             0, t_arr.size - 1))
-            expected_heat = _detect.heatmap_at(
+            deep_equal(heat, _detect.heatmap_at(
                 state["a_smooth"], state["t"], i,
                 state["grid_w_s"], state["grid_f"],
-            )
-            deep_equal(heat, expected_heat)
-
-        # Heatmap grids match the detector grid.
-        deep_equal(res.heatmaps.grid_w_s, np.asarray(state["grid_w_s"]))
-        deep_equal(res.heatmaps.grid_f, np.asarray(state["grid_f"]))
+            ))
+        deep_equal(g.grid_w_s, np.asarray(state["grid_w_s"]))
+        deep_equal(g.grid_f, np.asarray(state["grid_f"]))
+        deep_equal(g.best_pos_r2, np.asarray(state["best_pos_r2"]))
 
 
-def test_findSegmentParameters_no_overlap_returns_none_or_fit(acc):
-    """A window in a quiet region either fits fresh or returns None — never
-    raises."""
-    # Far past the end of the trace → empty/extrema-less window.
-    out = findSegmentParameters(acc, 1e9, 1e9 + 5.0)
-    res = None if out is None else out.detail
-    assert res is None or isinstance(res, SegmentDetail)
+def test_interval_outside_the_trace_returns_none_or_fit(acc):
+    """A window past the end of the trace either fits fresh or returns None
+    — never raises."""
+    out = _segmentor().findSegmentInGivenInterval(
+        {"accelerometer": acc}, 1e9, 1e9 + 5.0)
+    assert out is None or isinstance(out, SegmentorOutput)

@@ -1,65 +1,95 @@
 """pyramidElevatorDist — estimate elevator vertical travel from phone sensors.
 
-Public API (the only supported entry points)::
+Each stage is an algorithm you build from a config through its factory, then
+call::
 
-    from pyramidElevatorDist.segmentor  import findSegments, findSegmentParameters
-    from pyramidElevatorDist.prediction import predictSegment, predictByParameters
-    from pyramidElevatorDist.signal     import reconstructedSignal
+    from pyramidElevatorDist import (
+        SEGMENT_ALGORITHM_CONFIG, SegmentationAlgorithmFactory,
+        PREDICT_ALGORITHM_CONFIG, PredictionAlgorithmFactory,
+        PredictionInput,
+    )
 
-* ``findSegments(acc)``                          — detect all ride segments.
-* ``findSegmentParameters(acc, start_s, end_s)`` — fit the trapezoid + heatmaps
-                                                   for one marked interval.
-* ``predictSegment(acc, segment)``               — predict Δh for one segment.
-* ``predictByParameters(acc, segment, params)``  — predict Δh with a manually
-                                                   edited trapezoid.
-* ``reconstructedSignal(acc, gyro, reconstruct)``— whole-trace vertical accel
-                                                   for display (optionally gyro
-                                                   orientation-reconstructed).
-* ``barometricAltitude(prs)``                    — whole-trace barometric
-                                                   altitude (ground-truth).
+    segmentor = SegmentationAlgorithmFactory.from_config(
+        SEGMENT_ALGORITHM_CONFIG(algorithm="acc_template_match"))
+    predictor = PredictionAlgorithmFactory.from_config(
+        PREDICT_ALGORITHM_CONFIG(algorithm="trapezoid_accel"))
 
-All take a pandas ``DataFrame`` with columns ``timestamp_ms``, ``x``, ``y``,
-``z`` (raw accelerometer). Configuration is loaded internally.
+    for ride in segmentor.findSegmentsInData({"accelerometer": acc}):
+        out = predictor.predictSegment(PredictionInput(
+            accelerometer=acc, start_time=ride.start_time,
+            end_time=ride.end_time, direction=ride.direction))
 
-Incoming data may be at any (even variable) sample rate: by default every
-entry point first normalizes the trace onto a uniform 50 Hz grid — the cadence
-the detector and Δh estimators are tuned for — via a gap-aware, time-correct
-resample. Pass ``resample=False`` if your data is already at that cadence.
+* ``segmentor.findSegmentsInData(data)``                 — every ride.
+* ``segmentor.findSegmentInGivenInterval(data, s, e)``   — the ride in one
+                                                          hand-marked interval.
+* ``predictor.predictSegment(data)``                     — Δh + CI of one ride.
+* ``analyzeSession(data, segmentor, predictor)``        — every ride with its
+                                                          Δh, net height and
+                                                          floors.
+* ``predictInterval(data, s, e, predictor)``            — Δh of one
+                                                          hand-marked interval
+                                                          (direction worked out
+                                                          when not given).
+* ``reconstructedSignal(acc, gyro, reconstruct)``        — whole-trace vertical
+                                                          accel for display.
+* ``barometricAltitude(prs)``                            — whole-trace
+                                                          barometric altitude.
+
+Both stages take the raw sensor streams — a :class:`SegmentorInput` /
+:class:`PredictionInput` or a mapping of the same fields; frames are pandas
+DataFrames with ``timestamp_ms`` plus ``x``, ``y``, ``z`` (or ``pressure``
+for the barometer), see :mod:`.schemas`. Every algorithm loads its
+hyperparameters from the ``hyperparameters.yaml`` next to its code,
+including how it prepares the raw data (resampling, orientation
+reconstruction); ``overrides`` on the config replaces values for one run.
 """
-# `.prediction` MUST be imported before `.segmentor`/`.signal`: those two pull
-# in `._orchestration`, which imports `pyramidElevatorDist.prediction.algorithms`
-# and would re-enter a half-initialized `prediction/__init__.py` otherwise.
-from .prediction import predictSegment, predictByParameters
-from .segmentor import (
-    findSegments, findSegmentParameters, findSegmentsDetailed,
+from .prediction import (
+    PREDICT_ALGORITHM_CONFIG,
+    PredictAlgorithm,
+    PredictionAlgorithm,
+    PredictionAlgorithmFactory,
+)
+from .segmentation import (
+    SEGMENT_ALGORITHM_CONFIG,
+    SegmentAlgorithm,
+    SegmentationAlgorithm,
+    SegmentationAlgorithmFactory,
+)
+from .session import (
+    FLOOR_HEIGHT_M,
+    analyzeSession,
+    predictInterval,
+    sessionOrigin,
+    summarizeRides,
 )
 from .signal import (
-    reconstructedSignal, displaySeries, barometricAltitude, RECONSTRUCT_CHOICES,
-)
-from .types import (
-    ALGORITHM_CHOICES,
-    CalibrationSample,
-    CorrelationCurves,
-    DetailedRideSegment,
-    DetailedSegmentsResult,
+    RECONSTRUCT_CHOICES,
     DisplaySeries,
-    Heatmaps,
-    LobeFit,
+    barometricAltitude,
+    displaySeries,
+    reconstructedSignal,
+)
+from .prediction.algorithms import CalibrationSample
+from .types import (
+    Direction,
+    PredictionInput,
     PredictionOutput,
-    PredictionResult,
-    PredictionRow,
-    RideSegment,
-    SegmentDetail,
-    SegmentParametersResult,
-    SegmentSpec,
-    TrapezoidOverride,
-    TrapezoidParams,
+    RidePrediction,
+    RideSummary,
+    SegmentGraphData,
+    SessionAnalysis,
+    SegmentorInput,
+    SegmentorOutput,
+    TrapezoidFit,
+    TrapezoidLobe,
+    TrapezoidShape,
 )
 from .schemas import (
     ACC_SCHEMA,
     ALTITUDE_SCHEMA,
     FrameSchema,
     GYRO_SCHEMA,
+    MAG_SCHEMA,
     PRS_SCHEMA,
     RECONSTRUCTED_SIGNAL_SCHEMA,
     SEGMENTS_TABLE_SCHEMA,
@@ -68,6 +98,7 @@ from .exceptions import (
     BadDtypeError,
     CalibrationFileError,
     ConfigurationError,
+    DataNotFoundError,
     EmptyInputError,
     FrameValidationError,
     InputTypeError,
@@ -75,6 +106,7 @@ from .exceptions import (
     InvalidSegmentError,
     InvalidTrapezoidParamsError,
     MissingColumnsError,
+    MissingSensorError,
     NaNValuesError,
     NonMonotonicTimestampsError,
     PyramidElevatorDistError,
@@ -82,42 +114,50 @@ from .exceptions import (
     UnknownReconstructError,
 )
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 __all__ = [
-    # entry points
-    "findSegments",
-    "findSegmentParameters",
-    "findSegmentsDetailed",
-    "predictSegment",
-    "predictByParameters",
+    # stages: factories, configs, algorithm interfaces
+    "SegmentationAlgorithmFactory",
+    "SEGMENT_ALGORITHM_CONFIG",
+    "SegmentAlgorithm",
+    "SegmentationAlgorithm",
+    "PredictionAlgorithmFactory",
+    "PREDICT_ALGORITHM_CONFIG",
+    "PredictAlgorithm",
+    "PredictionAlgorithm",
+    # whole sessions / hand-marked intervals
+    "analyzeSession",
+    "predictInterval",
+    "summarizeRides",
+    "sessionOrigin",
+    # display helpers
     "reconstructedSignal",
     "displaySeries",
     "barometricAltitude",
     # choice constants
     "RECONSTRUCT_CHOICES",
-    "ALGORITHM_CHOICES",
+    "FLOOR_HEIGHT_M",
     # typed models
-    "LobeFit",
-    "Heatmaps",
-    "CorrelationCurves",
-    "SegmentDetail",
-    "RideSegment",
-    "DetailedRideSegment",
-    "DetailedSegmentsResult",
-    "SegmentParametersResult",
-    "SegmentSpec",
-    "TrapezoidParams",
-    "TrapezoidOverride",
-    "PredictionRow",
-    "PredictionResult",
-    "DisplaySeries",
+    "Direction",
+    "SegmentorInput",
+    "SegmentorOutput",
+    "TrapezoidLobe",
+    "TrapezoidFit",
+    "SegmentGraphData",
+    "PredictionInput",
     "PredictionOutput",
+    "TrapezoidShape",
+    "DisplaySeries",
     "CalibrationSample",
+    "RidePrediction",
+    "RideSummary",
+    "SessionAnalysis",
     # frame schemas
     "FrameSchema",
     "ACC_SCHEMA",
     "GYRO_SCHEMA",
+    "MAG_SCHEMA",
     "PRS_SCHEMA",
     "RECONSTRUCTED_SIGNAL_SCHEMA",
     "ALTITUDE_SCHEMA",
@@ -133,9 +173,11 @@ __all__ = [
     "NonMonotonicTimestampsError",
     "InvalidSegmentError",
     "InvalidTrapezoidParamsError",
+    "MissingSensorError",
     "UnknownAlgorithmError",
     "UnknownReconstructError",
     "CalibrationFileError",
     "ConfigurationError",
+    "DataNotFoundError",
     "InternalContractError",
 ]

@@ -12,7 +12,7 @@ import subprocess
 import sys
 import time
 from datetime import datetime, timedelta, timezone
-from enum import StrEnum
+from enum import Enum
 from types import SimpleNamespace
 
 import pandas as pd
@@ -303,7 +303,7 @@ def test_snake_case_spellings_are_accepted(transit):
 
 
 def test_a_string_enum_label_is_accepted(transit):
-    class Classification(StrEnum):
+    class Classification(str, Enum):
         MOVEMENT = "movement"
         STAY = "stay"
 

@@ -1,45 +1,45 @@
-"""Typed inputs/results of the public prediction API.
+"""Typed input and output of the public prediction API.
 
-``PredictionRow`` mirrors the orchestration core's row dict one-to-one
-(see ``_orchestration.predict``). ``meta`` deliberately stays a plain dict:
-its keys differ per algorithm *and per fit mode* (pair / joined / override /
-zupt-fallback), and consumers read it defensively via ``.get`` — typing it
-would couple the public API to estimator internals.
+* :class:`PredictionInput`  — one ride to measure: the session's streams, the
+  ride interval, and an optional manual :class:`TrapezoidShape`.
+* :class:`PredictionOutput` — one algorithm's Δh estimate for that ride.
+
+Time convention: ``start_time`` / ``end_time`` are seconds relative to the
+first accelerometer sample (the barometer's first sample when no
+accelerometer is given). Resampling keeps the first timestamp, so the same
+numbers address the raw and the 50 Hz trace.
+
+Sensor frames are only *type*-checked here (``DataFrame`` or ``None``); their
+columns are validated against :mod:`pyramidElevatorDist.schemas` by the
+public functions and by each algorithm's ``verifyInput``, which know which
+streams they actually need.
 """
 from __future__ import annotations
 
 import math
-from typing import Any, Literal, NamedTuple
+from typing import Any
 
-import numpy as np
-from pydantic import model_validator
+import pandas as pd
+from pydantic import Field, field_validator, model_validator
 
-from ..exceptions import UnknownAlgorithmError
-from .common import PyramidModel
+from .common import Direction, PyramidModel, check_interval, frame_or_none
 
 __all__ = [
-    "ALGORITHM_CHOICES",
-    "SegmentSpec",
-    "TrapezoidParams",
-    "TrapezoidOverride",
-    "PredictionRow",
-    "PredictionResult",
-    "DisplaySeries",
+    "TrapezoidShape",
+    "PredictionInput",
+    "PredictionOutput",
 ]
 
-#: Accelerometer algorithm ids accepted by ``predictSegment(algorithms=...)``.
-ALGORITHM_CHOICES: tuple[str, ...] = ("trap", "zupt")
 
-
-class TrapezoidParams(PyramidModel):
-    """Manually edited trapezoid pulse shape."""
+class TrapezoidShape(PyramidModel):
+    """A manually edited trapezoid pulse shape (overrides the fitted one)."""
 
     W: float          #: half-width, seconds (> 0)
     f: float          #: plateau fraction in [0, 1]
     abs_A: float      #: absolute peak amplitude, m/s² (>= 0)
 
     @model_validator(mode="after")
-    def _finite_and_in_range(self) -> "TrapezoidParams":
+    def _finite_and_in_range(self) -> "TrapezoidShape":
         for name in ("W", "f", "abs_A"):
             v = getattr(self, name)
             if not math.isfinite(v):
@@ -53,78 +53,50 @@ class TrapezoidParams(PyramidModel):
         return self
 
 
-class TrapezoidOverride(TrapezoidParams):
-    """A :class:`TrapezoidParams` tagged with its origin (always manual)."""
+class PredictionInput(PyramidModel):
+    """One ride to measure, on the session's own time axis.
 
-    mode: Literal["manual"] = "manual"
+    The frames are the *whole* session (not a pre-cut ride): the
+    accelerometer algorithms cut the ride and the stationary windows around
+    it themselves, which they need for gravity calibration. ``parameters``
+    is an optional manual trapezoid override, used only by the trapezoid
+    algorithm; ``None`` means the algorithm fits its own.
+    """
 
+    accelerometer: pd.DataFrame | None = None
+    gyroscope: pd.DataFrame | None = None
+    barometer: pd.DataFrame | None = None
+    start_time: float
+    end_time: float
+    direction: Direction
+    parameters: TrapezoidShape | None = None
 
-class SegmentSpec(PyramidModel):
-    """One ride interval to predict, on the trace's own time axis."""
-
-    type: Literal["up", "down"]
-    start_s: float
-    end_s: float
-    trapezoid_override: TrapezoidOverride | None = None
+    check_frames = field_validator(
+        "accelerometer", "gyroscope", "barometer", mode="before",
+    )(frame_or_none)
 
     @model_validator(mode="after")
-    def _bounds_valid(self) -> "SegmentSpec":
-        if not (math.isfinite(self.start_s) and math.isfinite(self.end_s)):
-            raise ValueError(
-                f"start_s/end_s must be finite, got start_s={self.start_s!r}, "
-                f"end_s={self.end_s!r}"
-            )
-        if self.end_s <= self.start_s:
-            raise ValueError(
-                f"end_s must be > start_s, got start_s={self.start_s!r}, "
-                f"end_s={self.end_s!r}"
-            )
+    def _interval_valid(self) -> "PredictionInput":
+        check_interval(self.start_time, self.end_time)
         return self
 
 
-class PredictionRow(PyramidModel):
-    """One algorithm's Δh prediction for one segment."""
+class PredictionOutput(PyramidModel):
+    """One algorithm's Δh estimate for one ride.
 
-    segment: int               #: position of the segment in the request
-    type: Literal["up", "down"]
-    start_s: float
-    end_s: float
-    duration_s: float
-    delta_height_m: float      #: signed Δh (up +, down -); NaN when rejected
-    abs_height_m: float        #: |Δh|; NaN when rejected
-    accepted: bool             #: passed the quality filter
-    quality_score: float       #: 0 = excellent, higher = worse; NaN possible
-    reject_reason: str         #: empty when accepted
-    ci_half_width: float       #: 90 % CI half-width, m; NaN when rejected
-    meta: dict[str, Any]       #: algorithm-specific extras (see module doc)
-
-
-class PredictionResult(PyramidModel):
-    """The per-algorithm rows for one segment.
-
-    ``baro`` is present only when a pressure frame was supplied to
-    ``predictSegment`` — it is the barometer (ground-truth) Δh, sign as
-    measured.
+    ``height_m`` is signed (up +, down −) and ``direction`` is its sign. On
+    rejected rides ``accepted`` is False and ``reject_reason`` says why;
+    ``ci_m`` / ``sigma_m`` are then NaN or inf. ``additional_graph_data``
+    holds algorithm-specific extras (fitted parameters, the smoothed signal
+    and fitted template, quality features); its keys differ per algorithm
+    and per fit mode, so read it with ``.get``.
     """
 
-    primary: str
-    trap: PredictionRow | None = None
-    zupt: PredictionRow | None = None
-    baro: PredictionRow | None = None
-
-    def row(self, algo_id: str) -> PredictionRow | None:
-        """Typed accessor: the row for ``algo_id`` (``None`` if not run)."""
-        if algo_id not in ("trap", "zupt", "baro"):
-            raise UnknownAlgorithmError(
-                f"unknown algorithm id {algo_id!r}; choose from "
-                f"{('trap', 'zupt', 'baro')}"
-            )
-        return getattr(self, algo_id)
-
-
-class DisplaySeries(NamedTuple):
-    """Return of ``displaySeries`` — unpacks as the historical 3-tuple."""
-
-    values: np.ndarray
-    label: str
-    reconstructed: bool
+    direction: Direction
+    height_m: float            #: signed Δh, metres
+    ci_m: float                #: 90 % CI half-width, metres
+    score: float               #: quality score: 0 = excellent, higher = worse
+    accepted: bool             #: passed the quality filter
+    reject_reason: str = ""    #: empty when accepted
+    sigma_m: float             #: theoretical σ of the Δh error, before conformal scaling
+    additional_graph_data: dict[str, Any] = Field(default_factory=dict)

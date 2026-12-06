@@ -18,7 +18,7 @@ only in *how* they fuse.
 
     1. validates the required channels are present,
     2. aligns every channel onto the accelerometer's timeline (the streams
-       arrive on independent clocks; see ``src/data/loadFromDB.py``),
+       arrive on independent clocks),
     3. seeds the initial orientation from the opening stationary window,
     4. delegates the actual filter to the subclass via
        :meth:`_estimate_orientation`,

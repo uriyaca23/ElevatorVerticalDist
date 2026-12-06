@@ -16,8 +16,7 @@ The sampling error sits on the **estimate**, not on the target: each bin
 holds a finite number of segments, so its bar is a proportion measured
 from ``n`` trials, and the true inclusion probability could be anywhere
 in that bar's own interval. So every bar carries a Wilson interval drawn
-from its own height — see
-:func:`pyramidElevatorDist.utils.binomial_ci.wilson_interval`. A bar
+from its own height — see :func:`wilson_interval`. A bar
 whose interval still reaches the target line is on target, whatever the
 eye says about the gap; one whose whole interval clears the line is
 genuinely off.
@@ -33,8 +32,6 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from pyramidElevatorDist.utils.binomial_ci import wilson_interval
-
 
 # Confidence level of the interval drawn on each bin's measured rate.
 RATE_CI_CONFIDENCE = 0.95
@@ -46,6 +43,35 @@ DISTANCE_BIN_EDGES = np.array([3.0, 6.0, 12.0, 24.0, 60.0])
 
 # Ride-duration bins, in seconds.
 DURATION_BIN_EDGES = np.array([0.0, 5.0, 10.0, 20.0, 40.0, 90.0])
+
+# Two-sided normal quantiles z_{1-α/2} for the supported levels.
+Z_SCORES: dict[float, float] = {
+    0.90: 1.644853,
+    0.95: 1.959964,
+}
+
+
+def wilson_interval(p_hat, n, confidence: float = 0.95):
+    """Wilson score interval on a proportion measured from ``n`` trials, clipped to [0, 1].
+
+    Unlike the Wald interval ``p̂ ± z · sqrt(p̂(1-p̂)/n)`` it is pulled toward
+    1/2, never leaves [0, 1], and holds its coverage far better at small
+    ``n`` or for ``p̂`` near 0/1:
+    ``center = (p̂ + z²/2n) / (1 + z²/n)`` and
+    ``margin = z/(1 + z²/n) · sqrt(p̂(1-p̂)/n + z²/4n²)``.
+    """
+    try:
+        z = Z_SCORES[round(float(confidence), 2)]
+    except KeyError:
+        raise ValueError(f"unsupported confidence level {confidence!r}; "
+                         f"expected one of {sorted(Z_SCORES)}") from None
+    p = np.asarray(p_hat, dtype=float)
+    n_arr = np.asarray(n, dtype=float)
+    z2 = z * z
+    denom = 1.0 + z2 / n_arr
+    center = (p + z2 / (2.0 * n_arr)) / denom
+    margin = (z / denom) * np.sqrt(p * (1.0 - p) / n_arr + z2 / (4.0 * n_arr * n_arr))
+    return np.clip(center - margin, 0.0, 1.0), np.clip(center + margin, 0.0, 1.0)
 
 
 def _empty(out_path: Path, title: str, dpi: int | None) -> None:

@@ -1,0 +1,314 @@
+/* The UI's look. Dash loads every file in assets/ by itself. */
+
+:root {
+  --bg: #f6f7f9;
+  --panel: #ffffff;
+  --text: #1f2328;
+  --muted: #6a737d;
+  --line: #d9dde3;
+  --accent: #2f6db5;
+  --accent-text: #ffffff;
+  --error: #b42318;
+  --warn: #9a6700;
+  --danger: #b42318;
+  --radius: 6px;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+}
+
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+h1 { font-size: 22px; margin: 0 0 16px; }
+h2 { margin: 4px 0 8px; font-size: 18px; }
+h3 { margin: 0; font-size: 15px; }
+
+button {
+  font: inherit;
+  padding: 4px 11px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--text);
+  cursor: pointer;
+  white-space: nowrap;
+}
+button:hover:not(:disabled) { border-color: var(--accent); }
+button:disabled { opacity: 0.45; cursor: default; }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+button.danger { color: var(--danger); border-color: #e6b8b3; }
+
+input[type="text"]:not(.dash-input-element) {
+  font: inherit;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+/* dcc.Input: Dash draws the box on a wrapper around the <input> (its
+   className goes on the wrapper) */
+body .dash-input-container { border-color: var(--line); border-radius: var(--radius); }
+body .dash-input-container:focus-within { border-color: var(--accent); }
+body .dash-input-container:has(:focus-visible) { outline: 2px solid #b9d0ee; }
+
+/* --- top bar --- */
+
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  position: sticky;
+  top: 0;
+  z-index: 20;
+}
+.topbar .brand { font-weight: 600; color: var(--text); }
+.topbar .crumb-sep { color: var(--muted); }
+.topbar .crumb { color: var(--muted); }
+.topbar .spacer { flex: 1; }
+.topbar .source-tab { flex: none; padding: 4px 10px; border-radius: var(--radius); color: var(--muted); }
+.topbar .source-tab.active { background: #e8f0fa; color: var(--accent); font-weight: 600; }
+.topbar .plus {
+  width: 32px; height: 32px; padding: 0;
+  font-size: 20px; line-height: 30px;
+  border-radius: 50%;
+}
+.topbar .plus:not(:disabled) { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+
+/* --- pages --- */
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 16px;
+}
+.toolbar.wrap { flex-wrap: wrap; padding: 4px 0 8px; }
+.status { color: var(--muted); font-size: 13px; }
+.error { color: var(--error); font-size: 13px; }
+.warn { color: var(--warn); font-size: 13px; }
+.message { padding: 24px 16px; color: var(--muted); }
+
+.panel {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 8px;
+  margin: 0 16px 12px;
+}
+
+.home { max-width: 760px; margin: 48px auto; }
+.cards { display: flex; gap: 16px; }
+.card {
+  flex: 1;
+  padding: 20px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--text);
+}
+.card:hover { border-color: var(--accent); text-decoration: none; }
+.card p { color: var(--muted); margin: 0; }
+
+.two-columns { display: grid; grid-template-columns: 1fr 1fr; }
+.two-columns .panel { margin-right: 0; }
+.two-columns .panel:last-child { margin-right: 16px; }
+
+/* --- analysis screen --- */
+
+.analysis {
+  display: grid;
+  grid-template-columns: minmax(440px, 34%) 1fr;
+  align-items: start;
+}
+.left-column .panel { margin-right: 0; }
+.right-column { margin-left: 12px; }
+.map-panel { padding: 0; overflow: hidden; }
+.section-head { display: flex; align-items: baseline; gap: 10px; margin: 2px 0 6px; }
+.buttons { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.buttons.right { justify-content: flex-end; }
+.badge { font-size: 12px; color: var(--warn); }
+.field { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+.field.block { display: flex; flex-direction: column; align-items: stretch; gap: 3px; margin-bottom: 10px; }
+.radio label { margin-right: 10px; font-size: 13px; cursor: pointer; }
+.hint-right { margin-left: auto; align-self: center; }
+body .search { width: 240px; height: 32px; font-size: 13px; }
+.detail { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 8px; }
+
+/* --- a run's entrances --- */
+
+.toolbar.run-bar { padding: 0 16px 8px; gap: 12px; }
+.toolbar.info-bar { padding: 6px 16px; }
+.toolbar .spacer { flex: 1; }
+.layers-bar { padding: 0 4px 6px; gap: 6px; }
+.entrance-summary { padding: 8px 4px 2px; font-size: 13px; line-height: 1.5; }
+.entrance-summary .rides { color: var(--accent); }
+.ag-theme-alpine .no-rides { color: var(--muted); }
+.ag-theme-alpine .rides-cell { font-weight: 600; }
+/* the experiment's temperature, under the GT title */
+.gt-fact { display: flex; align-items: baseline; gap: 10px; margin: 0 0 10px; flex-wrap: wrap; }
+.fact-label { font-size: 13px; color: var(--muted); }
+.fact-value { font-size: 24px; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
+/* what a production fetch came back without: a red tag when nothing can be
+   found there, an amber one when a stream is missing */
+.ag-theme-alpine .data-bad { color: var(--error); font-weight: 600; }
+.ag-theme-alpine .data-warn { color: var(--warn); }
+.data-tag {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.data-tag.bad { color: var(--error); background: #fdecea; border: 1px solid #f3b8b2; }
+.data-tag.warn { color: var(--warn); background: #fff4d6; border: 1px solid #f0c36d; }
+
+/* --- the graph controls --- */
+
+.settings-bar { gap: 14px; }
+.graph-bar { border-top: 1px solid var(--line); gap: 12px; padding-top: 8px; }
+.graph-bar .spacer, .legend-bar .spacer { flex: 1; }
+
+/* a row of options that reads as one control: the drag mode, a direction */
+.segmented {
+  display: inline-flex;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow: hidden;
+  background: var(--panel);
+}
+.segmented label {
+  display: inline-flex !important;
+  align-items: center;
+  margin: 0 !important;
+  padding: 5px 14px;
+  font-size: 13px;
+  color: var(--text);
+  cursor: pointer;
+  user-select: none;
+  border-left: 1px solid var(--line);
+}
+.segmented label:first-child { border-left: none; }
+.segmented label:hover { background: #f1f5fb; }
+.segmented input { position: absolute; opacity: 0; width: 0; height: 0; margin: 0; }
+.segmented label:has(input:checked) { background: var(--accent); color: var(--accent-text); }
+.segmented.small label { padding: 3px 11px; }
+/* Dash colours a focused option; these controls keep their own colours
+   (a ring shows keyboard focus instead) */
+.segmented .dash-options-list-option:not(:has(input[disabled])):focus-within { color: var(--text); }
+.segmented .dash-options-list-option:not(:has(input[disabled])):has(input:checked) { color: var(--accent-text); }
+.chips .dash-options-list-option:not(:has(input[disabled])):focus-within { color: var(--muted); }
+.chips .dash-options-list-option:not(:has(input[disabled])):has(input:checked) { color: var(--accent); }
+.segmented label:has(input:focus-visible), .chips label:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* buttons that belong together, with a small label in front */
+.btn-group { display: inline-flex; align-items: center; gap: 4px; }
+.btn-group .group-label { font-size: 12px; color: var(--muted); margin-right: 2px; }
+.btn-group button { min-width: 30px; padding: 3px 8px; }
+
+/* which graphs are shown: toggle chips */
+.chips { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+.chips label {
+  display: inline-flex !important;
+  align-items: center;
+  margin: 0 !important;
+  padding: 3px 10px;
+  font-size: 12.5px;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  cursor: pointer;
+  user-select: none;
+}
+.chips input { position: absolute; opacity: 0; width: 0; height: 0; margin: 0; }
+.chips label:has(input:checked) { color: var(--accent); background: #e8f0fa; border-color: #b9d0ee; }
+
+/* what the shaded bands mean, and the hint for the drag mode */
+.legend-bar { padding: 2px 0 4px; gap: 12px; min-height: 28px; flex-wrap: nowrap; }
+.legend-bar .status {
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0;
+  flex-shrink: 100;   /* the text gives way before the legend wraps */
+}
+/* the last action's outcome replaces the hint until the next one */
+#mark-status:not(:empty) + .mode-hint { display: none; }
+.band-legend { display: flex; flex-wrap: wrap; gap: 14px; }
+.legend-item { display: inline-flex; align-items: center; font-size: 12px; color: var(--muted); }
+.swatch { display: inline-block; width: 16px; height: 12px; border-radius: 2px; margin-right: 6px; }
+.mode-hint { font-style: italic; }
+
+/* --- the marked interval, waiting to be approved: a popup --- */
+
+.mark-backdrop { background: rgba(0, 0, 0, 0.22); }
+.modal.mark-modal { width: 460px; padding: 18px 20px 16px; }
+.modal-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.modal-head h2 { margin: 0 0 12px; font-size: 17px; }
+body .time-field { height: 38px; font-size: 15px; font-variant-numeric: tabular-nums; }
+.mark-modal .row .field { margin-bottom: 4px; }
+.mark-length { margin-bottom: 12px; }
+.direction-row { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.field-label { font-size: 13px; color: var(--muted); }
+.mark-modal .error:not(:empty) { margin-bottom: 8px; }
+.mark-actions { align-items: center; margin-top: 8px; }
+.mark-actions .spacer { flex: 1; }
+.mark-actions button { padding: 6px 14px; }
+
+/* --- the gramushka section (under the graphs) --- */
+
+h4 { margin: 0; font-size: 14px; }
+.gramushka {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(300px, 2fr);
+  gap: 12px;
+  align-items: start;
+  margin-bottom: 12px;
+}
+.gramushka .pdf-box { border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.gramushka-pdf { display: block; width: 100%; height: 600px; border: none; }
+.ag-theme-alpine .flagged { color: var(--error); }
+.ag-theme-alpine .walked { font-weight: 600; color: var(--accent); }
+
+/* --- modal --- */
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.35);
+  align-items: center;
+  justify-content: center;
+  z-index: 100;
+}
+.modal {
+  width: 440px;
+  background: var(--panel);
+  border-radius: 10px;
+  padding: 20px;
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.25);
+}
+.modal .row { display: flex; gap: 10px; }
+.modal .row .field { flex: 1; }
+
+/* --- AG Grid: compact --- */
+
+.panel .ag-theme-alpine {   /* beats the theme sheet the grid loads later */
+  --ag-cell-horizontal-padding: 7px;
+  --ag-font-size: 12.5px;
+  --ag-row-height: 28px;
+  --ag-header-height: 30px;
+  --ag-grid-size: 4px;
+}
+
+/* the experiments by walk: a walk's row, and its recordings indented under it */
+.ag-theme-alpine .walk-row { font-weight: 600; background: #f6f8fb; cursor: pointer; }
+.ag-theme-alpine .tree-child { padding-left: 30px; }

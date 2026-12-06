@@ -1,23 +1,37 @@
-from .barometer_only import predict_height_difference_from_barometer
-from .common import CalibrationSample, PredictionOutput
-from .accelerometer_only.zupt_accel import ZuptAccelConfig, ZuptAccelEstimator
-from .accelerometer_only.trapezoid_accel import (
-    TrapezoidAccelConfig, TrapezoidAccelEstimator,
-)
+"""Δh prediction algorithms.
+
+Every algorithm subclasses :class:`PredictionAlgorithm` (``base.py``) and is
+registered with :class:`PredictionAlgorithmFactory` (``factory.py``); the
+imports below are what run the registrations. Build one from a run config
+with ``PredictionAlgorithmFactory.from_config(PREDICT_ALGORITHM_CONFIG(...))``.
+"""
+from .base import CalibrationSample, PredictionAlgorithm
 from .configTypes import (
-    PREDICT_ALGORITHM_CONFIG, PredictAlgorithm,
+    PREDICT_ALGORITHM_CONFIG,
     BarometerHeightDiffConfig,
+    PredictAlgorithm,
+    TrapezoidAccelConfig,
+    ZuptAccelConfig,
 )
-from .predictor import Predictor
+from .factory import PredictionAlgorithmFactory
+
+# Registration order = PredictAlgorithm order.
+from .barometer_only import (
+    BarometerHeightDiffEstimator,
+    predict_height_difference_from_barometer,
+)
+from .accelerometer_only.zupt_accel import ZuptAccelEstimator
+from .accelerometer_only.trapezoid_accel import TrapezoidAccelEstimator
 
 __all__ = [
-    "predict_height_difference_from_barometer",
     "CalibrationSample",
-    "PredictionOutput",
+    "PredictionAlgorithm",
+    "PredictionAlgorithmFactory",
     "PREDICT_ALGORITHM_CONFIG",
     "PredictAlgorithm",
-    "Predictor",
     "BarometerHeightDiffConfig",
+    "BarometerHeightDiffEstimator",
+    "predict_height_difference_from_barometer",
     "ZuptAccelConfig",
     "ZuptAccelEstimator",
     "TrapezoidAccelConfig",

@@ -1,8 +1,6 @@
 """Gap-aware sensor resampling onto a uniform target grid.
 
-Pure pandas/numpy/scipy — no dependency on any data-loading layer. This is
-the canonical implementation; ``src.data.loader`` re-exports these names for
-the application side.
+Pure pandas/numpy/scipy — no dependency on any data-loading layer.
 """
 from __future__ import annotations
 
@@ -235,7 +233,16 @@ def _resample_sensor_with_gaps(
     return out, intervals
 
 
-# Public aliases (the loader re-exported the underscore names under these).
-detect_valid_intervals = _detect_valid_intervals
-resample_sensor_to_hz = _resample_sensor_to_hz
-resample_sensor_with_gaps = _resample_sensor_with_gaps
+def resample_frame(frame: pd.DataFrame | None,
+                   target_hz: int) -> pd.DataFrame | None:
+    """Gap-aware, time-correct resample of one sensor frame onto ``target_hz``.
+
+    The single helper every stage uses to accept data at any sample rate.
+    Returns ``frame`` unchanged when it is unusable (``None``, no
+    ``timestamp_ms`` column, or fewer than 2 rows).
+    """
+    if (frame is None or "timestamp_ms" not in getattr(frame, "columns", [])
+            or len(frame) < 2):
+        return frame
+    resampled, _intervals = _resample_sensor_with_gaps(frame, target_hz=target_hz)
+    return resampled

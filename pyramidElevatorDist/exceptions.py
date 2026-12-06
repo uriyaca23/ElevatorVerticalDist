@@ -89,6 +89,11 @@ class InvalidTrapezoidParamsError(InvalidSegmentError):
     ``[0, 1]``, negative ``abs_A``, non-finite values, unknown keys)."""
 
 
+class MissingSensorError(PyramidElevatorDistError, ValueError):
+    """A sensor stream the chosen algorithm needs was not provided (e.g. the
+    barometer algorithm called without a ``barometer`` frame)."""
+
+
 class UnknownAlgorithmError(PyramidElevatorDistError, ValueError):
     """An algorithm id is not one of the supported choices."""
 
@@ -105,8 +110,16 @@ class CalibrationFileError(PyramidElevatorDistError, RuntimeError):
     """
 
 
+class DataNotFoundError(PyramidElevatorDistError, LookupError):
+    """A data source found no data: no experiment with that id, no local
+    copy, or no samples in the requested time window. The library reads no
+    data itself; the app's data layer (``pyramidElevatorApp.data``) raises
+    it."""
+
+
 class ConfigurationError(PyramidElevatorDistError, RuntimeError):
-    """A packaged ``config.json`` is missing or corrupt. This indicates a
+    """A packaged ``hyperparameters.yaml`` is missing, corrupt, or fails its
+    schema (or an ``overrides`` value does). A file problem indicates a
     broken installation — re-install the package."""
 
 

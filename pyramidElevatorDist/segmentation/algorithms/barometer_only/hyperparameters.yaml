@@ -1,0 +1,11 @@
+# Hyperparameters of this algorithm, loaded when it is built. Each field is
+# documented on pyramidElevatorDist.segmentation.algorithms.configTypes.PressureFilterConfig.
+velocity_threshold: 0.15
+smooth_window_sec: 3.0
+height_lowpass_sec: 8.0
+min_duration_sec: 3.0
+min_height_diff_m: 2.0
+merge_gap_sec: 6.0
+pad_sec: 1.0
+time_col: time
+height_col: height

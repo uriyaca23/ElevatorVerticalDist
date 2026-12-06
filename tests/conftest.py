@@ -1,8 +1,9 @@
 """Shared fixtures + a tolerant deep-equality helper.
 
-The regression tests pin the public ``pyramidElevatorDist`` façade to the
-shared in-process boutique core (``pyramidElevatorDist._orchestration``) on a real
-experiment, so any drift in output is caught.
+The regression tests pin the built algorithms' typed methods
+(``findSegmentsInData`` / ``predictSegment``) to their research internals
+(``detect_raw`` / ``predictWindow``) on a real experiment, so any drift in
+output is caught.
 """
 from __future__ import annotations
 
@@ -11,32 +12,29 @@ import math
 import numpy as np
 import pytest
 
-# A stable training experiment that produces many ride segments.
-_FIXTURE_EXPERIMENT = "RoyTurgeman_Haari3_SamsungGalaxyZFlip6_10-4-2026"
+# A stable training experiment that produces many ride segments: Supabase
+# session 8 (RoyTurgeman_Haari3_SamsungGalaxyZFlip6_10-4-2026).
+_FIXTURE_EXPERIMENT = 8
 
 
 @pytest.fixture(scope="session")
 def acc():
-    """Raw accelerometer DataFrame for a real experiment."""
-    try:
-        from src.data.loader import getExperimentData, list_experiments
-    except Exception as e:  # pragma: no cover
-        pytest.skip(f"data loader unavailable: {e}")
+    """Raw accelerometer DataFrame of a real experiment, read with the app's
+    :func:`~pyramidElevatorApp.data.dbFetching.dbFetchingExperiment.getSensors` (the local copy,
+    else Supabase / Firebase; skipped when it can't be had: no keys, no
+    network)."""
+    from pyramidElevatorDist import DataNotFoundError
+    from pyramidElevatorApp.data.dbFetching.dbFetchingExperiment import (
+        RemoteFetchError, getSensors,
+    )
 
-    name = _FIXTURE_EXPERIMENT
     try:
-        available = list_experiments(kind="train")
-    except Exception:  # pragma: no cover
-        available = []
-    if name not in available:
-        if not available:
-            pytest.skip("no training experiments available for fixtures")
-        name = available[0]
-
-    sensors, _gt, _meta = getExperimentData(name)
-    if "ACC" not in sensors or sensors["ACC"].empty:
-        pytest.skip(f"experiment {name!r} has no ACC data")
-    return sensors["ACC"]
+        frame = getSensors(_FIXTURE_EXPERIMENT, sensors=("accelerometer",))["accelerometer"]
+    except (DataNotFoundError, RemoteFetchError, ImportError, OSError) as e:
+        pytest.skip(f"real data unavailable: {e}")
+    if frame is None:
+        pytest.skip(f"experiment {_FIXTURE_EXPERIMENT} has no accelerometer")
+    return frame
 
 
 def deep_equal(a, b, *, rtol=1e-9, atol=1e-9, path="") -> None:

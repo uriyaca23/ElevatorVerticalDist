@@ -13,7 +13,7 @@ consumes — into a timestamped folder.
 
 ```bash
 # from repo root, with venv activated
-venv/bin/python -m src.evaluation.prediction.evaluateOnData
+uv run python -m src.evaluation.prediction.evaluateOnData
 ```
 
 Output lands under
@@ -24,7 +24,7 @@ Output lands under
 | Flag | Default | What it does |
 |---|---|---|
 | `--kind`              | `all`           | `all` / `train` / `test`. With `all` (default), the script refits conformal on the train half and applies it to the test half. |
-| `--source`            | _any_           | Filter by `metadata.source` (`experiment` / `ido` / `realWorld`). Repeatable. |
+| `--source`            | _any_           | Filter by `metadata.source` (`experiment` / `realWorld`). Repeatable. |
 | `--include`           | _all_           | Whitelist of experiment folder names. |
 | `--exclude`           | _none_          | Drop these experiment names from the run. |
 | `--mode`              | `auto`          | `auto` (refit on train + apply to test), `train` (refit only), or `test` (apply existing calibration only — requires `--calibration-dir`). |
@@ -80,38 +80,35 @@ test/                                   # same layout, but predictions are made
 | `figures_<algo>/fig_signed_err.png`     | `prediction/<split>_<algo>_signed_err.png` |
 | `fig_compare_algorithms_<split>.png`    | `prediction/<split>_fig_compare_algorithms_<split>.png` |
 
-The `scripts/build_prediction_report_assets.py` driver still owns the
-LaTeX-side staging (copying figures into `docs/latex/figures/prediction/`
-under the `<split>_<algo>_<key>.png` naming convention and emitting
-`results_macros.tex`). `evaluateOnData.py` produces the same figures so
-you can inspect them directly without recompiling LaTeX.
+`evaluateOnData.py` produces the report's figures so you can inspect them
+directly without recompiling LaTeX; it does not stage them into
+`docs/latex/figures/prediction/` or emit `results_macros.tex`.
 
 ## Things this script does *not* do
 
 * **Comparison with the barometer baseline** — the prediction LaTeX
   section uses ZUPT + trapezoid only. Add `BarometerHeightDiffConfig`
   manually if you need a sanity baseline.
-* **Per-segment failure analysis** — the *Worst Predictions* section in
-  the report comes from `scripts/analyze_short_ride_failures.py`. This
-  driver only emits the aggregate figures.
-* **Manual GT-correction visualisation** — that's `scripts/audit_gt_spikes.py`.
+* **Per-segment failure analysis** — this driver only emits the
+  aggregate figures.
+* **Manual GT-correction visualisation** — use `src/data/gt_editor.py`.
 
 ## Common recipes
 
 ```bash
 # Default: refit calibration on train, apply to test, render both halves.
-venv/bin/python -m src.evaluation.prediction.evaluateOnData
+uv run python -m src.evaluation.prediction.evaluateOnData
 
 # Train-only sanity pass (skip the held-out test set):
-venv/bin/python -m src.evaluation.prediction.evaluateOnData --kind train
+uv run python -m src.evaluation.prediction.evaluateOnData --kind train
 
 # Reuse an existing calibration on the test half:
-venv/bin/python -m src.evaluation.prediction.evaluateOnData \
+uv run python -m src.evaluation.prediction.evaluateOnData \
     --kind test --mode test \
     --calibration-dir elevator_reports/pred_eval/run_20260507-101500/train
 
 # Evaluate on controlled experiments only, dropping a known-bad one:
-venv/bin/python -m src.evaluation.prediction.evaluateOnData \
+uv run python -m src.evaluation.prediction.evaluateOnData \
     --source experiment \
     --exclude UriyaCohenEliya_BarIlan2Herzelia_Pixel10_24-3-2026
 ```

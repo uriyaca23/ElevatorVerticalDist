@@ -1,12 +1,12 @@
 """CLI wrapper.
 
 Single config:
-    venv/bin/python -m src.evaluation.segmentation \\
+    uv run python -m src.evaluation.segmentation \\
         --algorithm pressure_filter \\
         --out-dir elevator_reports/seg_eval
 
 Grid sweep (grid supplied as JSON):
-    venv/bin/python -m src.evaluation.segmentation \\
+    uv run python -m src.evaluation.segmentation \\
         --algorithm pressure_filter --sweep grid.json \\
         --out-csv elevator_reports/seg_sweep.csv
 """
@@ -23,6 +23,8 @@ from pyramidElevatorDist.segmentation.algorithms.configTypes import (
     SEGMENT_ALGORITHM_CONFIG,
     SegmentAlgorithm,
 )
+
+from src.evaluation.research_settings import research_overrides
 
 from .evaluator import evaluate_algorithm, sweep_hyperparameters
 
@@ -44,15 +46,11 @@ def main() -> int:
                         help="CSV path for sweep results (sorted by f1_like)")
     parser.add_argument("--top", type=int, default=20,
                         help="print this many rows after a sweep")
-    parser.add_argument("--phone-model", default=None,
-                        help="force a single phone model for the chip-spec "
-                             "amplitude floor (acc_template_match only). "
-                             "When omitted, each experiment's metadata is "
-                             "consulted; unknown phones keep the hard-coded "
-                             "floor.")
     args = parser.parse_args()
 
-    cfg = SEGMENT_ALGORITHM_CONFIG(algorithm=SegmentAlgorithm(args.algorithm))
+    algorithm = SegmentAlgorithm(args.algorithm)
+    cfg = SEGMENT_ALGORITHM_CONFIG(algorithm=algorithm,
+                                   overrides=research_overrides(algorithm))
     experiments = [args.only] if args.only else resolve_experiments(kind=args.kind)
     if not experiments:
         print("no experiments found", file=sys.stderr)
@@ -63,7 +61,6 @@ def main() -> int:
         df = sweep_hyperparameters(
             base_config=cfg, param_grid=grid,
             experiments=experiments, out_csv=args.out_csv,
-            phone_model=args.phone_model,
         )
         print(df.head(args.top).to_string(index=False))
         if args.out_csv is not None:
@@ -72,7 +69,6 @@ def main() -> int:
 
     result = evaluate_algorithm(
         config=cfg, experiments=experiments, out_dir=args.out_dir,
-        phone_model=args.phone_model,
     )
     header = (
         f"{'exp':60s} {'gt':>3s} {'pred':>4s} {'clean':>5s} "

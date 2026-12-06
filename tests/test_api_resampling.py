@@ -1,11 +1,10 @@
-"""The public API normalizes external data to a uniform 50 Hz grid by default.
+"""The deployed algorithms normalize external data to a uniform 50 Hz grid.
 
 External callers may send accelerometer data at any (even variable) sample
-rate, so the entry points default to ``resample=True``. The normalization now
-happens *inside* the stage dispatchers (``Segmenter`` / ``Predictor`` read a
-``resample_hz`` config field) rather than in the wrapper — the façade only
-chooses the cadence policy. These tests cover the resample helper and pin the
-default path against "explicitly resample, then run with resample=False":
+rate, so each accelerometer algorithm's ``hyperparameters.yaml`` sets
+``resample_hz: 50`` and the algorithm resamples its own input. These tests
+cover the resample helper and pin the deployed path against "explicitly
+resample, then run with a ``resample_hz: None`` override":
 
 * Segmentation resamples the whole trace (the detector sees it whole), so the
   two paths are bit-identical.
@@ -18,13 +17,43 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from pyramidElevatorDist.prediction import predictSegment
-from pyramidElevatorDist.segmentor import findSegments
-from pyramidElevatorDist._orchestration import RESAMPLE_TARGET_HZ, _resample_acc
+from pyramidElevatorDist import (
+    PREDICT_ALGORITHM_CONFIG,
+    SEGMENT_ALGORITHM_CONFIG,
+    PredictionAlgorithmFactory,
+    SegmentationAlgorithmFactory,
+)
+from pyramidElevatorDist.utils.resampling import resample_frame
 
 from .conftest import deep_equal
 
+
+def _segmentor(**overrides):
+    return SegmentationAlgorithmFactory.from_config(SEGMENT_ALGORITHM_CONFIG(
+        algorithm="acc_template_match", overrides=overrides))
+
+
+def _predictor(algorithm, **overrides):
+    return PredictionAlgorithmFactory.from_config(PREDICT_ALGORITHM_CONFIG(
+        algorithm=algorithm, overrides=overrides))
+
+
+RESAMPLE_TARGET_HZ = _segmentor().config.resample_hz
 _PERIOD_MS = 1000.0 / RESAMPLE_TARGET_HZ  # 20 ms
+
+
+def _resample_acc(acc):
+    return resample_frame(acc, RESAMPLE_TARGET_HZ)
+
+
+def _find(acc, **overrides):
+    return _segmentor(**overrides).findSegmentsInData({"accelerometer": acc})
+
+
+def test_every_accelerometer_algorithm_resamples_to_the_same_grid():
+    assert RESAMPLE_TARGET_HZ == 50
+    for algorithm in ("trapezoid_accel", "zupt_accel"):
+        assert _predictor(algorithm).config.resample_hz == RESAMPLE_TARGET_HZ
 
 
 def _synthetic(rate_hz: float, dur_s: float = 30.0) -> pd.DataFrame:
@@ -59,41 +88,37 @@ def test_resample_noop_on_unusable():
     assert _resample_acc(nocol) is nocol  # missing timestamp_ms: unchanged
 
 
-def test_findSegments_default_equals_preresampled(acc):
-    """Default (resample=True) == explicitly resample then resample=False."""
-    got = findSegments(acc)
-    expected = findSegments(_resample_acc(acc), resample=False)
+def test_findSegmentsInData_default_equals_preresampled(acc):
+    """Deployed (resample_hz=50) == explicitly resample, then native."""
+    got = _find(acc)
+    expected = _find(_resample_acc(acc), resample_hz=None)
     assert len(got) == len(expected)
     deep_equal([g.model_dump() for g in got],
                [e.model_dump() for e in expected])
 
 
-def test_findSegments_default_finds_rides(acc):
-    assert findSegments(acc), "default resample path should still detect rides"
+def test_findSegmentsInData_default_finds_rides(acc):
+    assert _find(acc), "default resample path should still detect rides"
 
 
 def test_predictSegment_default_equals_preresampled(acc):
-    """Default (resample=True) ≈ explicitly resample then resample=False.
+    """Deployed (resample_hz=50) ≈ explicitly resample, then native.
 
-    ``Predictor`` normalizes each window's cadence itself, so the two paths
+    The algorithm normalizes each window's cadence itself, so the two paths
     differ only by the sub-sample resample phase at the window boundaries: same
     accept verdict and sign, Δh within a few cm (10 cm tolerance leaves ample
     headroom over the ~3 cm observed while still catching a real regression).
     """
-    segs = findSegments(acc)
+    segs = _find(acc)
     assert segs
-    seg = {
-        "type": segs[0].ride_type,
-        "start_s": segs[0].t_start_s,
-        "end_s": segs[0].t_end_s,
-    }
-    got = predictSegment(acc, seg)
-    expected = predictSegment(_resample_acc(acc), seg, resample=False)
-    assert got.primary == expected.primary
-    for aid in ("trap", "zupt"):
-        g, e = got.row(aid), expected.row(aid)
+    ride = {"start_time": segs[0].start_time, "end_time": segs[0].end_time,
+            "direction": segs[0].direction}
+    for aid in ("trapezoid_accel", "zupt_accel"):
+        g = _predictor(aid).predictSegment({"accelerometer": acc, **ride})
+        e = _predictor(aid, resample_hz=None).predictSegment(
+            {"accelerometer": _resample_acc(acc), **ride})
         assert g.accepted == e.accepted, f"{aid}: accept verdict differs"
-        gh, eh = float(g.delta_height_m), float(e.delta_height_m)
+        gh, eh = float(g.height_m), float(e.height_m)
         if np.isnan(gh) or np.isnan(eh):
             assert np.isnan(gh) and np.isnan(eh), f"{aid}: one Δh is nan"
             continue

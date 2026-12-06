@@ -1,6 +1,6 @@
-"""Generic evaluation harness for any :class:`Segmenter`-compatible algorithm.
+"""Generic evaluation harness for any registered segmentation algorithm.
 
-Two top-level entry points — both go through ``Segmenter.detect`` so they
+Two top-level entry points — both go through the algorithm's ``detect`` so they
 work uniformly with every algorithm registered in
 :class:`SegmentAlgorithm`:
 
@@ -34,8 +34,10 @@ from pyramidElevatorDist.segmentation.algorithms.configTypes import (
     SEGMENT_ALGORITHM_CONFIG,
     SegmentAlgorithm,
 )
-from pyramidElevatorDist.segmentation.algorithms.segmenter import Segmenter
-from pyramidElevatorDist.segmentation.algorithms.metrics import IntervalPredictionMetrics
+from pyramidElevatorDist.segmentation.algorithms import (
+    SegmentationAlgorithmFactory,
+)
+from pyramidElevatorDist.metrics import IntervalPredictionMetrics
 
 from . import plots
 
@@ -46,7 +48,7 @@ from . import plots
 def _prepare_segmenter_input(
     sensors: dict[str, pd.DataFrame], algo: SegmentAlgorithm,
 ) -> tuple[pd.DataFrame, float]:
-    """Build the DataFrame fed to :meth:`Segmenter.detect` from raw sensors.
+    """Build the DataFrame fed to the algorithm's ``detect`` from raw sensors.
 
     Returns ``(detect_input, t0_ms)`` where ``t0_ms`` is the Unix-epoch
     start time used to align GT ride timestamps into the session-relative
@@ -77,7 +79,7 @@ def _prepare_segmenter_input(
             "y":            acc["y"].to_numpy(dtype=float),
             "z":            acc["z"].to_numpy(dtype=float),
         }), t0_ms
-    raise ValueError(f"Unsupported algorithm: {algo}")
+    raise ValueError(f"Unsupported algorithm: {algo!s}")
 
 
 def _gt_to_interval_dicts(gt: pd.DataFrame | None, t0_ms: float) -> list[dict]:
@@ -126,40 +128,17 @@ class _ExpResult:
     preds: list[dict]
 
 
-def _phone_model_from_metadata(metadata: dict | None) -> str:
-    """Resolve the phone model string from an experiment's metadata dict.
-
-    Returns ``""`` when metadata is absent or the field isn't populated,
-    which makes the phone-aware noise floor a no-op (the hard-coded
-    amplitude floor wins; see ``TemplateMatchConfig.noise_sigma_multiplier``).
-    """
-    if not metadata:
-        return ""
-    for key in ("phone_model", "phone", "model", "device_model"):
-        v = metadata.get(key)
-        if v:
-            return str(v)
-    return ""
-
-
 def _run_on_experiments(
     config: SEGMENT_ALGORITHM_CONFIG,
     experiments: list[str],
     verbose: bool = False,
-    phone_model: str | None = None,
 ) -> list[_ExpResult]:
-    """Run the segmenter across a list of experiments.
-
-    ``phone_model`` (optional) forces a single phone model for every
-    experiment; when ``None``, each experiment's metadata is consulted
-    via :func:`_phone_model_from_metadata`. Ignored by algorithms that
-    don't use chip-spec floors (e.g. the pressure filter).
-    """
-    segmenter = Segmenter(config)
+    """Run the segmenter across a list of experiments."""
+    segmenter = SegmentationAlgorithmFactory.from_config(config)
     out: list[_ExpResult] = []
     for name in experiments:
         try:
-            sensors, gt, metadata = getExperimentData(name)
+            sensors, gt, _metadata = getExperimentData(name)
         except Exception as exc:
             if verbose:
                 print(f"  [error] {name}: {type(exc).__name__}: {exc}")
@@ -174,16 +153,9 @@ def _run_on_experiments(
             if verbose:
                 print(f"  [skip]  {name}: too few samples")
             continue
-        phone = (
-            phone_model
-            if phone_model is not None
-            else _phone_model_from_metadata(metadata)
-        )
         # Pass the gyroscope so the detector can reconstruct orientation when
-        # config.reconstruct != "none" (ignored otherwise).
-        segments = segmenter.detect(
-            data, phone_model=phone, gyro=sensors.get("GYR"),
-        )
+        # its ``reconstruct`` is set (ignored otherwise).
+        segments = segmenter.detect(data, gyro=sensors.get("GYR"))
         out.append(_ExpResult(
             name=name,
             gt_rides=_gt_to_interval_dicts(gt, t0_ms),
@@ -222,7 +194,6 @@ def sweep_hyperparameters(
     experiments: list[str] | None = None,
     out_csv: Path | str | None = None,
     log_every: int = 5,
-    phone_model: str | None = None,
 ) -> pd.DataFrame:
     """Grid-sweep ``param_grid`` as overrides on top of ``base_config``.
 
@@ -243,7 +214,7 @@ def sweep_hyperparameters(
     for i, combo in enumerate(combos):
         overrides = {**base_config.overrides, **dict(zip(keys, combo))}
         cfg = base_config.model_copy(update={"overrides": overrides})
-        exps = _run_on_experiments(cfg, experiments, phone_model=phone_model)
+        exps = _run_on_experiments(cfg, experiments)
         total = IntervalPredictionMetrics.sum(
             IntervalPredictionMetrics.from_intervals(e.gt_rides, e.preds)
             for e in exps
@@ -353,7 +324,6 @@ def evaluate_algorithm(
     experiments: list[str] | None = None,
     out_dir: Path | str | None = None,
     kind: str = "train",
-    phone_model: str | None = None,
 ) -> EvaluationResult:
     """Run ``config``'s detector across ``experiments`` and produce a
     full evaluation bundle.
@@ -371,9 +341,7 @@ def evaluate_algorithm(
     """
     if experiments is None:
         experiments = resolve_experiments(kind=kind)
-    exps = _run_on_experiments(
-        config, experiments, verbose=True, phone_model=phone_model,
-    )
+    exps = _run_on_experiments(config, experiments, verbose=True)
 
     per_exp = [
         (e.name, IntervalPredictionMetrics.from_intervals(e.gt_rides, e.preds))
