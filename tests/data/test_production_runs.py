@@ -12,6 +12,7 @@ pytest.importorskip("gps_stay", reason="the gps_stay detector isn't installed")
 
 from pyramidElevatorDist import SegmentorInput  # noqa: E402
 from pyramidElevatorApp.data.uiData import sessions, workspace  # noqa: E402
+from pyramidElevatorApp.data.uiData import rides as ridesData  # noqa: E402
 from pyramidElevatorApp.data.dbFetching import dbFetchProd  # noqa: E402
 from pyramidElevatorApp.data.uiData.production import runs  # noqa: E402
 from tests.package.conftest import T0_MS  # noqa: E402
@@ -159,6 +160,104 @@ def test_run_ids_are_unique(fake_fetch, monkeypatch):
     assert len(ids) == 3
 
 
+# --------------------------------------------------------------------------
+# What is stored is used first
+# --------------------------------------------------------------------------
+
+WINDOW = ("u", T0_MS - 300_000, T0_MS + 1_500_000)
+
+
+def _countGps(monkeypatch) -> list:
+    asked, fetchGps = [], dbFetchProd.fetchGps
+    monkeypatch.setattr(dbFetchProd, "fetchGps", lambda *a: asked.append(a) or fetchGps(*a))
+    return asked
+
+
+def _countAnalyses(monkeypatch) -> list:
+    done, analyze = [], ridesData.analyze
+    monkeypatch.setattr(ridesData, "analyze", lambda *a: done.append(a) or analyze(*a))
+    return done
+
+
+def test_the_same_request_opens_its_stored_run(fake_fetch, monkeypatch):
+    gpsAsked, analysed = _countGps(monkeypatch), _countAnalyses(monkeypatch)
+    run = runs.findOrCreateRun(*WINDOW)
+    fetched, computed = list(fake_fetch), len(analysed)
+    assert fetched and len(gpsAsked) == 1 and computed == len(run.entrances)
+    target = sessions.entranceTarget(run.run_id, 0)
+    sessions.deleteSegments(target, run.segmentor, run.predictor, ["found-0"])
+
+    again = runs.findOrCreateRun(*WINDOW)
+    assert again == runs.loadRun(run.run_id)
+    assert fake_fetch == fetched and len(gpsAsked) == 1 and len(analysed) == computed
+    assert [r.run_id for r in runs.listRuns()] == [run.run_id]
+    assert sessions.currentRun(again).entrances[0].rides == 0      # with its edits
+    # another centre is another request
+    assert runs.findRun(*WINDOW, HOME) is None
+
+    # "fetch and analyse again": a new run, all of it fetched and analysed
+    fresh = runs.findOrCreateRun(*WINDOW, forceFetch=True)
+    assert fresh.run_id != run.run_id and fresh.entrances[0].rides == 1
+    assert fake_fetch == fetched + fetched and len(gpsAsked) == 2
+    assert len(analysed) == 2 * computed
+    assert runs.findOrCreateRun(*WINDOW).run_id == fresh.run_id    # the newest
+
+
+def test_a_new_run_takes_what_earlier_runs_stored(fake_fetch, monkeypatch):
+    gpsAsked, analysed = _countGps(monkeypatch), _countAnalyses(monkeypatch)
+    first = runs.createRun(*WINDOW)
+    fetched, computed = list(fake_fetch), len(analysed)
+
+    near = runs.findOrCreateRun(*WINDOW, center=HOME)     # same window, another centre
+    assert near.run_id != first.run_id and near.entrances
+    assert fake_fetch == fetched and len(gpsAsked) == 1 and len(analysed) == computed
+    byTime = {e.timestamp_ms: e for e in first.entrances}
+    for entrance in near.entrances:
+        old = byTime[entrance.timestamp_ms]
+        assert (entrance.rides, entrance.net_height_m, entrance.missing) == \
+            (old.rides, old.net_height_m, old.missing)
+        a = runs.loadEntranceSession(first.run_id, old.index)
+        b = runs.loadEntranceSession(near.run_id, entrance.index)
+        pd.testing.assert_frame_equal(a.accelerometer, b.accelerometer)
+        assert sessions.getAnalysis(sessions.entranceTarget(near.run_id, entrance.index),
+                                    near.segmentor, near.predictor) == \
+            sessions.getAnalysis(sessions.entranceTarget(first.run_id, old.index),
+                                 first.segmentor, first.predictor)
+    assert len(analysed) == computed
+
+
+def test_a_window_inside_an_earlier_one_is_cut_from_it(fake_fetch, monkeypatch):
+    gpsAsked = _countGps(monkeypatch)
+    inside = ("u", T0_MS, T0_MS + 1_200_000)
+    runs.createRun(*WINDOW)
+    runs.createRun(*inside)
+    assert len(gpsAsked) == 2        # the dummy answers a miss with all of its experiment
+
+    monkeypatch.setattr(dbFetchProd, "sourceNote", lambda: "")      # the real source
+    runs.createRun(*WINDOW)
+    assert len(gpsAsked) == 3        # the dummy's runs aren't used for it
+    run = runs.createRun(*inside)
+    assert len(gpsAsked) == 3
+    gps = runs.runGps(run.run_id)
+    assert len(gps) == 1201 and gps["timestamp_ms"].between(*inside[1:]).all()
+
+
+def test_a_run_is_opened_again_only_if_it_finished_well(fake_fetch):
+    run = runs.createRun(*WINDOW)
+    key = f"{workspace.runPrefix(run.run_id)}/run.json"
+    stored = workspace.readJson(key)
+    assert stored["finished"] is True
+
+    workspace.writeJson(key, {**stored, "finished": False})        # died half-way
+    assert runs.findRun(*WINDOW) is None
+    failed = [{**e, "fetch_failed": True} for e in stored["entrances"]]
+    workspace.writeJson(key, {**stored, "entrances": failed})
+    assert runs.findRun(*WINDOW) is None
+    older = {k: v for k, v in stored.items() if k != "finished"}  # stored before it was kept
+    workspace.writeJson(key, older)
+    assert runs.findRun(*WINDOW).run_id == run.run_id
+
+
 def test_stay_track_keeps_the_best_fix_per_second():
     gps = pd.DataFrame({"timestamp_ms": [1_000_100, 1_000_900, 1_002_000],
                         "latitude": [1.0, 2.0, 3.0], "longitude": [1.0, 2.0, 3.0],
@@ -195,6 +294,42 @@ def test_the_map_around_each_entrance_is_stored(fake_fetch):
     workspace.delete(key)
     assert runs.entranceContexts(run.run_id) == contexts
     assert workspace.exists(key)
+
+
+def test_the_run_map_has_the_stays_and_movements(fake_fetch):
+    run = runs.createRun(*WINDOW)
+    key = f"{workspace.runPrefix(run.run_id)}/timeline.json"
+    assert workspace.exists(key)
+    timeline = runs.runTimeline(run.run_id)
+    assert len(timeline.stays) == 2 and len(timeline.movements) == 1
+    walk = timeline.movements[0]
+    assert walk.fixes > 300 and 2 <= len(walk.path) < walk.fixes
+    assert walk.distance_m == pytest.approx(1_100, rel=0.25)    # ~1.1 km north-east
+    assert len(timeline.places()) == 2
+    assert runs.runTimeline(run.run_id) is timeline              # read once
+    # a run stored before the timeline was kept gets it worked out again
+    workspace.delete(key)
+    again = runs.runTimeline(run.run_id)
+    assert again == timeline and workspace.exists(key)
+    # the entrances' stays keep all their fixes' count
+    context = runs.entranceContexts(run.run_id)[0]
+    assert context.stayFixes == context.stay_total >= len(context.stay) > 0
+
+
+def test_an_entrance_keeps_its_window_of_the_gps(fake_fetch):
+    run = runs.createRun(*WINDOW)
+    first = run.entrances[0]
+    prefix = workspace.entrancePrefix(run.run_id, 0)
+    stored = workspace.readFrame(f"{prefix}/gps.csv")
+    assert len(stored) and stored["timestamp_ms"].between(
+        first.window_start_ms, first.window_end_ms).all()
+    gps = runs.loadEntranceSession(run.run_id, 0).gps
+    pd.testing.assert_frame_equal(gps, stored)
+    # an older run, without it: cut out of the run's GPS, the same
+    workspace.delete(f"{prefix}/gps.csv")
+    sessions.clearCache()
+    pd.testing.assert_frame_equal(runs.loadEntranceSession(run.run_id, 0).gps, gps,
+                                  check_dtype=False)
 
 
 def test_convex_hull_of_a_square():

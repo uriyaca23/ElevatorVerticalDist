@@ -6,7 +6,7 @@ from pyramidElevatorDist import PredictAlgorithm, SegmentAlgorithm
 from pyramidElevatorDist.signal import RECONSTRUCT_CHOICES
 
 __all__ = [
-    "TIMEZONE", "MAP_PAD_MIN", "ZOOM_PAD_S", "MAX_POINTS_PER_TRACE",
+    "TIMEZONE", "MAP_PAD_MIN", "ZOOM_PAD_S", "MAX_POINTS_PER_TRACE", "MAX_MAP_POINTS",
     "DEFAULT_RECONSTRUCT", "SEGMENTORS", "PREDICTORS", "RECONSTRUCTS",
     "DEFAULT_GRAPH_ROWS",
 ]
@@ -21,6 +21,10 @@ ZOOM_PAD_S = 10.0
 #: Sensor traces are min/max decimated to about this many points over the
 #: visible range (re-done on every zoom).
 MAX_POINTS_PER_TRACE = 4000
+#: A map layer (GPS fixes, a run's movements, a stay's fixes) draws at most
+#: this many points; more are thinned to an even sample (two months of 1 Hz
+#: GPS are some five million fixes).
+MAX_MAP_POINTS = 4000
 #: The sensor graphs shown until the user picks others (keys of
 #: :data:`pyramidElevatorApp.ui.figures.GRAPH_ROWS`; the pick is remembered
 #: in the browser).

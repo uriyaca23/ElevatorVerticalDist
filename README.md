@@ -163,7 +163,8 @@ pyramidElevatorApp/    # in the wheel; its libraries come with the [all] extra
 │   └── uiData/        # what the UI shows (used only by pyramidElevatorApp/ui):
 │       ├── production/  # production runs: runs.py (dbFetchProd GPS →
 │       │                #   house entrances → analysis of each), entranceMap.py
-│       │                #   (the GPS around each entrance), report.py +
+│       │                #   (the GPS around each entrance), timeline.py (the
+│       │                #   run's stays and movements, for its map), report.py +
 │       │                #   reportFigures.py (an entrance's Hebrew PDF)
 │       ├── rides.py     # the library's session API in epoch ms (Ride records)
 │       ├── sessions.py  # a session by target (experiment / entrance): data,
@@ -308,7 +309,12 @@ library (`analyzeSession`, `predictInterval`, `summarizeRides`, …).
   GPS → `gps_stay` stays → `findPossibleHouseEntrance` → for each entrance,
   sensors ±20 min → `analyzeSession`. The fetch functions are in
   `pyramidElevatorApp/data/dbFetching/dbFetchProd/api.py` and are **dummies** (experiment 529 for
-  every user). The runs list (`/production`) searches by user id (any
+  every user). A run stores its data and results, and they are used before
+  anything is fetched or computed again: "+" with the same request (user,
+  times, centre) opens the stored run, and a new run takes the GPS, an
+  entrance's sensors and its analysis from an earlier run of the user that
+  has that window (`runs.findOrCreateRun`); "fetch and analyse again" in
+  the popup makes a fresh run. The runs list (`/production`) searches by user id (any
   part of it, any case). A fetch can come back empty: each entrance keeps
   which streams its window got nothing of (`missing`, and `fetch_failed`;
   an older run gets them worked out from its stored files on load), and
@@ -317,14 +323,18 @@ library (`analyzeSession`, `predictInterval`, `summarizeRides`, …).
   "no magnetometer" / "no GPS" in amber — on the run's entrance table, its
   map pins, the entrance screen and, counted, the runs list. A run's page (`/production/<run>`) lists its house entrances
   (arrival / departure) with how many elevator rides each has (as edited)
-  and shows them on the map; a row or a pin shows that entrance like the
-  gps_stay UI's entrance tab (the movement into / out of it, the stay's
-  fixes and hull, the switch point; each layer can be turned off). "only
+  and shows them on the map, over the run's stays and movements: every
+  place it stayed at is a circle sized by the time spent there, every
+  movement its simplified path coloured by time (light however long the
+  run: no map layer draws more than `MAX_MAP_POINTS` points). A row or a
+  pin shows only that entrance, like the gps_stay UI's entrance tab (the
+  movement into / out of it, the stay's fixes and hull, the switch point;
+  each layer can be turned off). "only
   entrances with elevator rides" hides the rest; "Open analysis" (or a
   double-click) opens the entrance's analysis screen, where its PDF report
   is.
 - **Files:** `layout.py` (pages), `callbacks.py` (what each click does),
-  `figures.py` (sensor, ride-detail and floor-walk graphs), `assets/graphControls.js` (the graph bar buttons), `get_real_world_map.py` (the only map code),
+  `figures.py` (sensor, ride-detail and floor-walk graphs), `assets/graphControls.js` (the graph bar buttons), `get_real_world_map.py` (only `get_real_world_map`: where the map comes from — swap the map source there), `mapDrawing.py` (`addPoints` / `addLines` / `clickedPoints`: drawing on the map and reading its clicks), `mapLayers.py` (what the maps show, drawn only through those two),
   `tables.py` (table rows), `times.py` (local time), `configTypes.py`
   (display settings). Runs, analyses, manual rides and GT edits are stored
   under `<local data folder>/workspace/`.

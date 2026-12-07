@@ -29,7 +29,7 @@ from .configTypes import (
     DEFAULT_GRAPH_ROWS, DEFAULT_RECONSTRUCT, MAP_PAD_MIN, TIMEZONE, ZOOM_PAD_S,
 )
 from .figures import emptyFigure, floorWalkFigure, rideDetailFigure, sensorFigure, walkFigure
-from .get_real_world_map import get_real_world_map, pinId
+from .mapLayers import gpsMap, pinId
 
 __all__ = ["register", "route", "gramushkaPdf", "gramushkaSection"]
 
@@ -355,7 +355,10 @@ def register(app: Dash) -> None:
             shown = [e for e in run.entrances if e.rides or not only]
             picked = next((e for e in shown if e.index == selected), None)
             context = runs.entranceContexts(runId).get(picked.index) if picked else None
-            gps = runs.runGps(runId)
+            # Nothing picked: the run as its stays and movements (its fixes,
+            # thinned, without the gps_stay detector); picked: that entrance only.
+            timeline = None if picked else runs.runTimeline(runId)
+            gps = runs.runGps(runId) if picked is None and timeline is None else None
         except Exception as e:
             log.exception("the map of run %s", runId)
             return emptyFigure(f"couldn't draw the map: {_describe(e)}"), "", True
@@ -365,10 +368,11 @@ def register(app: Dash) -> None:
         if run.center_lat is not None:
             markers.append({"lat": run.center_lat, "lon": run.center_lon,
                             "label": "centre", "color": "#111111", "size": 10})
-        figure = get_real_world_map(
+        figure = gpsMap(
             gps, markers=markers, entrance=context, entranceLayers=layers or [],
+            timeline=timeline,
             uirevision=f"{runId}:{picked.index if picked else ''}:{bool(only)}")
-        return figure, _entranceSummary(picked, context), picked is None
+        return figure, _entranceSummary(picked, context, timeline), picked is None
 
     @app.callback(Output("url", "pathname", allow_duplicate=True),
                   Input("open-entrance", "n_clicks"),
@@ -407,8 +411,9 @@ def register(app: Dash) -> None:
                   Input("new-run-submit", "n_clicks"),
                   State("new-run-user", "value"), State("new-run-start", "value"),
                   State("new-run-end", "value"), State("new-run-lat", "value"),
-                  State("new-run-lon", "value"), prevent_initial_call=True)
-    def _newRun(opened, _cancel, submitted, user, start, end, lat, lon):
+                  State("new-run-lon", "value"), State("new-run-refetch", "value"),
+                  prevent_initial_call=True)
+    def _newRun(opened, _cancel, submitted, user, start, end, lat, lon, refetch):
         shown, hidden = {"display": "flex"}, {"display": "none"}
         trigger = ctx.triggered_id
         if trigger == "new-run-open":
@@ -422,7 +427,8 @@ def register(app: Dash) -> None:
         try:
             startMs, endMs = times.parseLocal(start), times.parseLocal(end)
             center = _center(lat, lon)
-            run = runs.createRun(user, startMs, endMs, center)
+            run = runs.findOrCreateRun(user, startMs, endMs, center,
+                                       forceFetch="on" in (refetch or []))
         except ValueError as e:
             return shown, _error(str(e)), no_update
         except Exception as e:
@@ -714,8 +720,8 @@ def register(app: Dash) -> None:
             return emptyFigure(f"couldn't load the GPS: {_describe(e)}")
         empty = ("this experiment has no GPS fixes (the phone recorded none)"
                  if target.get("kind") == "experiment" else "no GPS for this time")
-        return get_real_world_map(session.gps, focus=tuple(focus) if focus else None,
-                                  markers=markers, emptyMessage=empty)
+        return gpsMap(session.gps, focus=tuple(focus) if focus else None,
+                      markers=markers, emptyMessage=empty)
 
     @app.callback(Output("ride-detail", "figure"), Output("detail-status", "children"),
                   Input("detail-store", "data"), Input("reconstruct", "value"),
@@ -893,16 +899,23 @@ def _runMarker(entrance, picked: bool) -> dict:
             "color": "#d50000" if picked else ("#1f6feb" if rides else "#9aa5b1")}
 
 
-def _entranceSummary(entrance, context) -> Any:
-    """The line under the run map about the picked entrance."""
+def _entranceSummary(entrance, context, timeline=None) -> Any:
+    """The line under the run map: the picked entrance, or the run's stays
+    and movements when none is picked."""
     if entrance is None:
-        return html.Span("Click an entrance in the table or on the map to see it.",
-                         className="status")
+        hint = "Click an entrance in the table or on the map to see it."
+        if timeline is None or not (timeline.stays or timeline.movements):
+            return html.Span(hint, className="status")
+        places = len(timeline.places())
+        return html.Span(
+            f"{len(timeline.stays)} stays at {places} place{'' if places == 1 else 's'} · "
+            f"{len(timeline.movements)} movements, {timeline.distance_m() / 1000.0:,.1f} km "
+            f"· {hint}", className="status")
     event = tables.eventName(entrance)
     parts = [f"#{entrance.index} {event} at {times.formatLocal(entrance.timestamp_ms)}",
              f"stay {entrance.stay_duration_s / 60.0:.0f} min"]
     if context is not None:
-        parts[-1] += (f" ({len(context.stay):,} fixes, hull "
+        parts[-1] += (f" ({context.stayFixes:,} fixes, hull "
                       f"{context.hull.area_m2:,.0f} m²)")
         if len(context.movement):
             side = "before" if context.arriving else "after"

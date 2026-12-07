@@ -397,5 +397,7 @@ def walkGtRows(rides: Iterable[Any]) -> list[dict]:
         "direction": r.direction,
         "floors": f"{r.from_floor} → {r.to_floor}" if r.to_floor else "",
         "height_m": _round(r.height_m), "snap_m": _round(r.snap_m),
+        # the height is the floors' or, with no floor near (or no floors), the barometer's
+        "source": "floors" if getattr(r, "floor_match", True) and r.to_floor else "barometer",
         "phones": f"{r.agree}/{r.phones}", "flagged": r.flagged,
     } for i, r in enumerate(rides)]

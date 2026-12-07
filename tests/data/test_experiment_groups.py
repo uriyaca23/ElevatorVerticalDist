@@ -230,6 +230,11 @@ def test_the_start_floor():
     # the barometer since the previous walk beats an early GPS fix
     assert gtm.chooseStartFloor(FLOORS, startedOutdoors=True, previous="Floor 2") == \
         ("Floor 2", "previous walk")
+    # unless its walk fits the floors clearly worse than the best start floor's
+    assert gtm.chooseStartFloor(FLOORS, startedOutdoors=False, previous="Floor 1", line=line,
+                                barometers=baro) == ("Ground Floor", "best fit")
+    assert gtm.chooseStartFloor(FLOORS, startedOutdoors=False, previous="Ground Floor",
+                                line=line, barometers=baro) == ("Ground Floor", "previous walk")
     # indoors from the start: the floor whose walk fits; the plan has no
     # floor above Floor 3, so only Ground and Basement fit 6 + 3 up
     name, source = gtm.chooseStartFloor(FLOORS, startedOutdoors=False, line=line,
@@ -312,6 +317,56 @@ def test_a_wrong_phone_clock_and_stale_fixes():
     assert location.clockOffsetMs(_fixes([(0, 31.25, 34.79, 5.0)])) is None   # no timeUTC
 
 
+def test_a_walk_that_overlaps_the_previous_one_starts_where_it_ended():
+    def record(gid, eid, start, end):
+        m = grouping.Member(id=eid, device="a", start_ms=start, end_ms=end, has_barometer=True)
+        return store.GroupRecord(group=grouping.ExperimentGroup(id=gid, members=[m],
+                                                                start_ms=start, end_ms=end))
+    before = record("ga", 11, T0, T0 + 150_000)           # ends on the ground floor (PROFILE)
+    ride = store.GtRide(start_ms=T0 + 100_000, end_ms=T0 + 115_000, direction="down",
+                        height_m=-9.0, from_floor="Floor 3", to_floor="Ground Floor", phones=1,
+                        agree=1, intervals={"11": [T0 + 100_000, T0 + 115_000]})
+    summary = store.GtSummary(snapped=True, rides=[ride])
+    after = record("gb", 12, T0 + 145_000, T0 + 300_000)  # began 5 s before ga ended
+    now = _barometer().iloc[-10:]                          # standing on the ground floor
+    chained = pipeline._previousFloor(after, (before, summary), {12: now}, FLOORS, None,
+                                      lambda eid: _barometer())
+    assert chained is not None and chained[0] == "Ground Floor"
+    early = record("gc", 13, T0 + 110_000, T0 + 300_000)  # began during that last ride
+    during = _barometer().iloc[220:]
+    assert pipeline._previousFloor(early, (before, summary), {13: during}, FLOORS, None,
+                                   lambda eid: _barometer()) is None
+
+
+def test_a_ride_with_no_floor_near_takes_the_barometers_height():
+    # up 11 m from the ground: the nearest floor (Floor 3, +9, the top) is 2 m away
+    t = np.arange(0, 60, 0.5)
+    altitude = np.interp(t, [0, 20, 30, 60], [0, 0, 11.0, 11.0])
+    baro = pd.DataFrame({"timestamp_ms": (T0 + t * 1000).astype("int64"),
+                         "pressure": 1013.25 * (1.0 - altitude / (288.15 / 0.0065)) ** 5.255})
+    m = grouping.Member(id=11, device="a", start_ms=T0, end_ms=T0 + 60_000, has_barometer=True)
+    group = grouping.ExperimentGroup(id="gy", members=[m], start_ms=T0, end_ms=T0 + 60_000)
+    line = gtm.lineUp({11: [PhoneRide(T0 + 20_000, T0 + 30_000, "up", 11.0)]})
+    summary, frames = gtm.buildGt(group, {11: baro}, floors=FLOORS, startFloor="Ground Floor",
+                                  line=line)
+    [ride] = summary.rides
+    assert summary.snapped and not ride.floor_match and ride.flagged
+    assert ride.height_m == pytest.approx(11.0, abs=0.05)
+    assert "barometer Δh (no floor within 1.5 m" in frames[11]["description"].iloc[0]
+    assert frames[11]["height_diff_m"].iloc[0] == pytest.approx(11.0, abs=0.05)
+
+
+def test_a_walk_with_no_position_takes_the_nearest_walks_temperature():
+    pipeline.runGroup(pd.DataFrame([_row(11, "a", T0, 3), _row(12, "b", T0 + 60 * MIN, 3)]))
+    near, lost = sorted(store.allGroups(), key=lambda r: r.group.start_ms)
+    near.temperature = store.Temperature(value_c=21.5, source=weather.SOURCE)
+    store.saveGroup(near)
+    pipeline.runWeather([lost], all_=store.allGroups(), fetch=_archive([]))
+    lost = store.loadGroup(lost.id)
+    assert lost.temperature.value_c == 21.5 and lost.status["weather"] == "flagged"
+    assert lost.temperature.source == f"nearest walk {near.id}"
+
+
 def test_rides_listed_by_hand_are_left_out():
     line = gtm.lineUp({11: _phone(0), 12: _phone(2000)})
     at = gtm._clock(T0 + 62_000)                         # inside the second ride
@@ -322,6 +377,17 @@ def test_rides_listed_by_hand_are_left_out():
     with pytest.raises(ValueError):
         store.SkipRide(at="25:00:00", reason="x")
     assert store.SkipRide(at="9:05:07", reason="x").at == "09:05:07"
+
+
+def test_a_start_floor_given_by_hand():
+    pipeline.runGroup(pd.DataFrame([_row(11, "a", T0, 3), _row(12, "b", T0, 3)]))
+    gid = store.allGroups()[0].id
+    pipeline.setStartFloor(gid, " Basement 1 ", "entered from the street")
+    assert store.loadGroup(gid).start_floor == "Basement 1"
+    pipeline.setStartFloor(gid, "", "back to the inferred one")
+    assert store.loadGroup(gid).start_floor is None
+    with pytest.raises(ValueError):
+        pipeline.setStartFloor(gid, "Floor 1", "")
 
 
 def test_skip_ride_is_stored_with_the_group():

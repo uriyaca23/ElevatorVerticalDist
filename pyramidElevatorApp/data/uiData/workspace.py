@@ -26,7 +26,7 @@ from pyramidElevatorApp.data.dbFetching.dbFetchingExperiment.storage import (
 )
 
 __all__ = [
-    "root", "exists", "readJson", "writeJson", "readFrame", "writeFrame",
+    "root", "exists", "modified", "readJson", "writeJson", "readFrame", "writeFrame",
     "delete", "children",
     "experimentPrefix", "runPrefix", "entrancePrefix", "analysisKey",
 ]
@@ -76,6 +76,17 @@ def _path(key: str) -> Path:
 
 def exists(key: str) -> bool:
     return _path(key).exists()
+
+
+def modified(key: str) -> tuple[int, int, int] | None:
+    """What changes whenever ``key`` is written (its time, size and file:
+    every write replaces the file), for a reader that keeps what it read;
+    ``None`` when nothing is stored there."""
+    try:
+        stat = _path(key).stat()
+    except FileNotFoundError:
+        return None
+    return stat.st_mtime_ns, stat.st_size, stat.st_ino
 
 
 def readJson(key: str) -> Any:

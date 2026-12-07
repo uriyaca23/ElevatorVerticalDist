@@ -71,10 +71,20 @@ Used only by `pyramidElevatorApp/ui` (and its tests in `tests/data`, `tests/ui`)
   `currentRun` gives a run's per-entrance counts from those.
 - `gt.py` — local GT edits, `push` to Supabase, matching rides to the GT.
 - `production/` — `runs.py` (GPS from `dbFetchProd` → `gps_stay` → house
-  entrances → an analysis of each from ±20 min of `dbFetchProd` sensors),
+  entrances → an analysis of each from ±20 min of `dbFetchProd` sensors;
+  `findOrCreateRun` opens the stored run of the same request, and a new run
+  takes the GPS / an entrance's sensors / its analysis from an earlier run
+  of the user that has that window, fetching and computing only the rest —
+  the same window, or one inside it for the real source; the dummy's and
+  the real source's runs never share; `forceFetch` reuses nothing),
   `entranceMap.py` (the stay / movement / switch
   around each entrance for the run map, stored as `entranceMap.json`;
-  worked out again for older runs) and `report.py` + `reportFigures.py`
+  worked out again for older runs), `timeline.py` (the run's stays and
+  movements, what the run map shows with no entrance picked: stays by
+  place, movement paths simplified; stored as `timeline.json`, worked out
+  again for older runs; small however long the run, and each entrance
+  keeps its own `gps.csv` window so its screen doesn't read the run's)
+  and `report.py` + `reportFigures.py`
   (an entrance's Hebrew PDF report, from its segments as edited).
 - `gramushka.py` — an experiment's gramushka (the section under its
   graphs): the *extraction* (the

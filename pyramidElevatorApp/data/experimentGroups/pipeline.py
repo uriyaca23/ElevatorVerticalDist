@@ -29,7 +29,7 @@ from .store import Building, GroupRecord, Location, Temperature
 
 __all__ = [
     "TYPED_KEYS", "runGroup", "runLocate", "runWeather", "runGt", "statusTable",
-    "siteInput", "rideHeights", "elevatorLevels", "checkFloors", "addSkipRide",
+    "siteInput", "rideHeights", "elevatorLevels", "checkFloors", "addSkipRide", "setStartFloor",
     "saveBuildingJson", "saveExtractionJson",
     "compareWithOld", "select",
 ]
@@ -189,18 +189,56 @@ def _position(record: GroupRecord) -> tuple[float, float, str] | None:
     return None
 
 
+#: A group with no position takes the temperature of the nearest walk with
+#: one on the same day, within this long (ms) of it.
+NEAREST_TEMPERATURE_MS = 3 * 3_600_000
+
+
+def _nearestTemperature(record: GroupRecord, records: list[GroupRecord]):
+    """``(group id, Temperature)`` of the walk nearest in time to ``record``
+    that day (within :data:`NEAREST_TEMPERATURE_MS`) with a weather
+    temperature of its own, else ``None``."""
+    mid = (record.group.start_ms + record.group.end_ms) / 2
+    best = None
+    for other in records:
+        t = other.temperature
+        if (other.id == record.id or t is None or t.value_c is None
+                or t.source != weather.SOURCE):
+            continue
+        gap = abs((other.group.start_ms + other.group.end_ms) / 2 - mid)
+        if gap <= NEAREST_TEMPERATURE_MS and (best is None or gap < best[0]):
+            best = (gap, other)
+    if best is None:
+        return None
+    other = best[1]
+    return other.id, other.temperature.model_copy(update={"source": f"nearest walk {other.id}"})
+
+
 def runWeather(records: list[GroupRecord], *, redo: bool = False,
-               fetch: Callable[[dict], dict] | None = None) -> list[GroupRecord]:
-    """Each located group's temperature (:mod:`.weather`)."""
+               fetch: Callable[[dict], dict] | None = None,
+               all_: list[GroupRecord] | None = None) -> list[GroupRecord]:
+    """Each located group's temperature (:mod:`.weather`); a group with no
+    position takes the nearest same-day walk's (from ``all_``, default
+    ``records``)."""
     for record in records:
         if not redo and record.status.get("weather") == "done":
             continue
         where = _position(record)
         typed = record.typed.get("temperature_c")
         if where is None:
-            record.status["weather"] = "pending"
-            record.note("weather", "no position yet")
-            store.logRun("weather", record.id, "skipped", "no position yet")
+            near = _nearestTemperature(record, all_ if all_ is not None else records)
+            if near is not None:
+                source, temperature = near
+                record.temperature = temperature
+                record.status["weather"] = "flagged"
+                why = (f"no position: {temperature.value_c} °C, the temperature of {source}, "
+                       f"the nearest walk that day")
+                record.note("weather", why)
+                store.logRun("weather", record.id, "flagged", why)
+            else:
+                record.status["weather"] = "pending"
+                record.note("weather", "no position yet")
+                store.logRun("weather", record.id, "skipped", "no position yet")
             store.saveGroup(record)
             continue
         lat, lon, source = where
@@ -302,6 +340,22 @@ def _lineUp(record: GroupRecord, barometers: dict[int, pd.DataFrame | None],
     return groundTruth.dropListedRides(line, record.skip_rides)
 
 
+def setStartFloor(groupId: str, floor: str | None, reason: str) -> GroupRecord:
+    """Give the group's start floor by hand (it beats every inferred one), or
+    clear it with ``None`` / ``""``. Raises ``ValueError`` for an unknown
+    group or a missing reason."""
+    record = store.loadGroup(groupId)
+    if record is None:
+        raise ValueError(f"there is no group {groupId!r}")
+    if not reason.strip():
+        raise ValueError("give the reason")
+    record.start_floor = floor.strip() if floor and floor.strip() else None
+    record.note("gt", (f"start floor set to {record.start_floor}" if record.start_floor
+                       else "start floor cleared") + f": {reason.strip()}")
+    store.saveGroup(record)
+    return record
+
+
 def addSkipRide(groupId: str, at: str, reason: str) -> GroupRecord:
     """List a ride of the group for the GT to leave out (see
     :class:`store.SkipRide`); listing the same time again replaces its
@@ -323,6 +377,10 @@ def addSkipRide(groupId: str, at: str, reason: str) -> GroupRecord:
 #: in between to within this (m) of a floor.
 CHAIN_GAP_MS = 20 * 60_000
 CHAIN_SNAP_M = 1.0
+#: Back-to-back walks overlap: one phone starts its next recording before
+#: another stops the last one. A walk may begin this long (ms) before the
+#: previous one ended and still start where it ended.
+CHAIN_OVERLAP_MS = 2 * 60_000
 
 
 def _previousFloor(record: GroupRecord, previous: tuple[GroupRecord, Any] | None,
@@ -337,7 +395,8 @@ def _previousFloor(record: GroupRecord, previous: tuple[GroupRecord, Any] | None
         return None
     before, summary = previous
     gap = record.group.start_ms - before.group.end_ms
-    if summary is None or not summary.rides or not summary.snapped or not 0 <= gap <= CHAIN_GAP_MS:
+    if (summary is None or not summary.rides or not summary.snapped
+            or not -CHAIN_OVERLAP_MS <= gap <= CHAIN_GAP_MS):
         return None
     last = summary.rides[-1]
     start = next((f for f in floors if f.name == last.to_floor), None)
@@ -356,6 +415,8 @@ def _previousFloor(record: GroupRecord, previous: tuple[GroupRecord, Any] | None
         tOld = old["timestamp_ms"].to_numpy(dtype=float)
         after = old["pressure"].to_numpy(dtype=float)[(tOld > end + 500) & (tOld <= end + 3000)]
         tNow = now_["timestamp_ms"].to_numpy(dtype=float)
+        if tNow[0] < end + 500:            # this recording began before that ride ended
+            continue
         first = now_["pressure"].to_numpy(dtype=float)[tNow < tNow[0] + 2500]
         if after.size and first.size:
             moves.append(float(pressure_to_altitude(np.array([np.nanmedian(first)]), temperature_c=temperature)[0]

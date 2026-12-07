@@ -3,8 +3,10 @@
 Like the entrance tab of the gps_stay UI: for an arrival, the stay the user
 entered and the movement before it; for a departure, the stay they left and
 the movement after it. The movement is cut to the :data:`MOVEMENT_MINUTES`
-nearest the switch, the stay is its fixes and their convex hull, and the
-switch is the last fix of the old state and the first fix of the new one.
+nearest the switch, the stay is its fixes (an even sample of at most
+:data:`MAX_STAY_FIXES` of them: a stay can last days) and their convex hull,
+and the switch is the last fix of the old state and the first fix of the new
+one.
 
 :func:`entranceContexts` takes what :mod:`.runs` computes — the detector's
 input track, its segments and the house-entrance transitions — and returns
@@ -21,11 +23,14 @@ from pydantic import BaseModel, Field
 
 from pyramidElevatorDist.utils.findPossibleHouseEntrance import MOVE_TO_STAY
 
-__all__ = ["MOVEMENT_MINUTES", "Fix", "Fixes", "Hull", "EntranceContext",
+__all__ = ["MOVEMENT_MINUTES", "MAX_STAY_FIXES", "Fix", "Fixes", "Hull", "EntranceContext",
            "entranceContexts", "convexHull"]
 
 #: How much of the movement next to the entrance is drawn.
 MOVEMENT_MINUTES = 15.0
+#: A stay keeps an even sample of at most this many of its fixes (its hull
+#: is of all of them).
+MAX_STAY_FIXES = 1000
 
 _EARTH_RADIUS_M = 6_371_000.0
 _STAY, _MOVEMENT, _UNKNOWN = "stay", "movement", "unknown"
@@ -72,6 +77,9 @@ class EntranceContext(BaseModel):
     index: int = 0
     arriving: bool
     stay: Fixes = Field(default_factory=Fixes)
+    #: Fixes in the whole stay (``stay`` holds a sample of them; 0: a context
+    #: stored before this was kept, whose ``stay`` holds them all).
+    stay_total: int = 0
     hull: Hull = Field(default_factory=Hull)
     movement: Fixes = Field(default_factory=Fixes)
     #: Fixes in the whole movement segment, before the minutes cut.
@@ -82,6 +90,11 @@ class EntranceContext(BaseModel):
     previous_fix: Fix | None = None
     unobserved: bool = False
     notes: list[str] = Field(default_factory=list)
+
+    @property
+    def stayFixes(self) -> int:
+        """How many fixes the stay has."""
+        return self.stay_total or len(self.stay)
 
     def bounds(self) -> tuple[float, float, float, float] | None:
         """``(min_lon, min_lat, max_lon, max_lat)`` of everything drawn."""
@@ -143,8 +156,8 @@ def _context(index: int, track: pd.DataFrame, t_ms: np.ndarray, segments: Sequen
     if getattr(transition, "crossed_unknown", False) and not unobserved:
         notes.append("a stretch with no GPS lies between the movement and the stay")
     return EntranceContext(
-        index=index, arriving=arriving, stay=stay,
-        hull=convexHull(stay.lat, stay.lon), movement=movement,
+        index=index, arriving=arriving, stay=_sample(stay, MAX_STAY_FIXES),
+        stay_total=len(stay), hull=convexHull(stay.lat, stay.lon), movement=movement,
         movement_total=total, movement_minutes=float(minutes),
         entrance_fix=_fixAt(track, t_ms, timestamp),
         previous_fix=_fixAt(track, t_ms, prevEnd),
@@ -224,6 +237,16 @@ def _nearest(movement: Fixes, arriving: bool, minutes: float) -> Fixes:
     return Fixes(lat=[v for v, k in zip(movement.lat, keep) if k],
                  lon=[v for v, k in zip(movement.lon, keep) if k],
                  t_ms=[int(v) for v in t[keep]])
+
+
+def _sample(fixes: Fixes, maxFixes: int) -> Fixes:
+    """An even sample of at most ``maxFixes`` of the fixes, the first and
+    the last among them."""
+    if len(fixes) <= maxFixes:
+        return fixes
+    keep = np.unique(np.linspace(0, len(fixes) - 1, maxFixes).round().astype(int))
+    return Fixes(lat=[fixes.lat[i] for i in keep], lon=[fixes.lon[i] for i in keep],
+                 t_ms=[fixes.t_ms[i] for i in keep])
 
 
 def _fixAt(track: pd.DataFrame, t_ms: np.ndarray, ms: int) -> Fix | None:

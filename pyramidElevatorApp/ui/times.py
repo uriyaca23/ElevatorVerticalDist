@@ -10,7 +10,8 @@ import pandas as pd
 
 from .configTypes import TIMEZONE
 
-__all__ = ["toLocal", "formatLocal", "formatClock", "parseLocal", "parseNear", "localToMs"]
+__all__ = ["toLocal", "formatLocal", "formatLocalMany", "formatClock", "parseLocal",
+           "parseNear", "localToMs"]
 
 #: Below this a number is not epoch milliseconds (it is before 1973).
 _MIN_EPOCH_MS = 100_000_000_000
@@ -34,6 +35,12 @@ def formatLocal(ms: float | None, tz: str = TIMEZONE, *, millis: bool = False) -
         return ""
     text = toLocal([ms], tz)[0].strftime("%Y-%m-%d %H:%M:%S.%f")
     return text[:-3] if millis else text[:-7]
+
+
+def formatLocalMany(ms: Any, tz: str = TIMEZONE, fmt: str = "%Y-%m-%d %H:%M:%S") -> list[str]:
+    """:func:`formatLocal` of many epoch ms at once (``fmt`` as strftime)."""
+    ms = np.asarray(ms, dtype="float64")
+    return list(toLocal(ms, tz).strftime(fmt)) if ms.size else []
 
 
 def formatClock(ms: float | None, tz: str = TIMEZONE) -> str:

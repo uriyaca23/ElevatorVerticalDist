@@ -96,6 +96,9 @@ class GtRide(BaseModel):
     phones: int                          #: phones whose barometer found it
     agree: int                           #: phones whose walk gave this height
     snap_m: float | None = None          #: median distance snapped
+    #: the height is the floors' (False: the barometer's at the temperature:
+    #: no floors, or no floor within 1.5 m of where the ride ended)
+    floor_match: bool = True
     flagged: bool = False
     #: each recording's own interval: experiment id -> [start_ms, end_ms]
     intervals: dict[str, list[int]] = {}

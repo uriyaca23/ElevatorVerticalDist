@@ -110,7 +110,7 @@ def entranceGpsPng(context: EntranceContext | None, point: tuple[float, float],
                     label=f"stay hull ({context.hull.area_m2:,.0f} m²)")
         if len(context.stay):
             ax.scatter(context.stay.lon, context.stay.lat, s=3, color=_HULL, alpha=0.6,
-                       linewidths=0, label=f"stay fixes ({len(context.stay):,})")
+                       linewidths=0, label=f"stay fixes ({context.stayFixes:,})")
         if len(context.movement):
             t = np.asarray(context.movement.t_ms, dtype=float)
             k = (t - t.min()) / max(float(t.max() - t.min()), 1.0)

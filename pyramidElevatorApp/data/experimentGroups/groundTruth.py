@@ -17,8 +17,11 @@ building's floors.
    from the start floor, its barometer's change over and between the
    rides, snapped to the nearest floor); a ride's height is the one most
    phones' walks give. A ride that snaps back to the floor it started on
-   is dropped. Without floors (or a start floor) the height is the
-   phones' median barometer change, not snapped.
+   is dropped. **The GT is the floors' height where the ride matches a
+   floor, else the barometer's**: a ride that ends more than
+   :data:`uiData.gramushka.SNAP_FLAG_M` from every floor (no match) takes
+   the phones' median barometer change at the temperature, as does every
+   ride without floors (or a start floor).
 5. Every recording of the group gets the rides: its own interval when its
    barometer found the ride, else the consensus shifted to its clock.
 
@@ -28,7 +31,9 @@ experiments' typed one, where the previous walk in the building ended
 at ±0.00) when the walk started outdoors, else the floor that best fits
 the walks (flagged). The previous walk comes before the GPS: an early fix
 of 20 m can come from an upper floor, while the barometer between two
-walks shows where the phones went (out to the entrance, or not).
+walks shows where the phones went (out to the entrance, or not). But a
+previous walk's floor whose walks fit over :data:`PREVIOUS_SLACK_M` worse
+than the best fit gives way to it: the previous walk may have ended wrong.
 """
 from __future__ import annotations
 
@@ -41,8 +46,8 @@ import numpy as np
 import pandas as pd
 
 from pyramidElevatorApp.data.uiData import rides as uiRides
-from pyramidElevatorApp.data.uiData.gramushka import (Floor, FloorWalk, barometerDh, findFloor,
-                                                      floorWalk)
+from pyramidElevatorApp.data.uiData.gramushka import (SNAP_FLAG_M, Floor, FloorWalk, barometerDh,
+                                                      findFloor, floorWalk)
 
 from .grouping import ExperimentGroup
 from .store import GtRide, GtSummary, now
@@ -52,7 +57,7 @@ __all__ = [
     "RIDE_GPS_ACCURATE_M", "RIDE_GPS_FIXES", "RIDE_MOVED_M", "RIDE_AWAY_M",
     "TEMPERATURE_RANGE_C", "TEMPERATURE_STEP_C",
     "PhoneRide", "LineUp", "phoneRides", "lineUp", "dropOutdoorRides", "dropListedRides",
-    "SKIP_WITHIN_S", "entranceFloor",
+    "SKIP_WITHIN_S", "PREVIOUS_SLACK_M", "entranceFloor",
     "fitTemperature", "dropMinorityRides", "duplicateStreams",
     "fitStartFloor", "chooseStartFloor", "buildGt",
 ]
@@ -480,6 +485,12 @@ def fitTemperature(line: LineUp | None, barometers: dict[int, pd.DataFrame | Non
     return weatherC, "the weather's"
 
 
+#: The previous walk's floor is kept only when the walks from it fit the
+#: floors at most this much worse (m, the summed snaps) than the best start
+#: floor's: a wrong floor at the end of one walk mustn't carry on.
+PREVIOUS_SLACK_M = 1.0
+
+
 def chooseStartFloor(floors: list[Floor] | None, *, given: str | None = None,
                      typed: str | None = None, startedOutdoors: bool | None = None,
                      previous: str | None = None, line: LineUp | None = None,
@@ -497,6 +508,11 @@ def chooseStartFloor(floors: list[Floor] | None, *, given: str | None = None,
     if previous:
         floor = findFloor(floors, previous)
         if floor is not None:
+            if line is not None and barometers:
+                fit = fitStartFloor(line, barometers, floors, temperatureC)
+                own = _misfit(_bestWalks(line, barometers, floors, floor.name, temperatureC)[0])
+                if fit is not None and fit[0] != floor.name and own > fit[1] + PREVIOUS_SLACK_M:
+                    return fit[0], "best fit"
             return floor.name, "previous walk"
     if startedOutdoors:
         floor = entranceFloor(floors)
@@ -553,6 +569,7 @@ def buildGt(group: ExperimentGroup, barometers: dict[int, pd.DataFrame | None], 
     kept: list[tuple[_Cluster, GtRide]] = []
     for k, cluster in enumerate(line.clusters):
         steps = {eid: w.steps[k] for eid, w in walks.items() if k < len(w.steps)}
+        match = snapped
         if snapped:
             height, agree = _vote([s.height_m for s in steps.values()])
             winners = [s for s in steps.values() if round(s.height_m, 2) == height]
@@ -561,12 +578,16 @@ def buildGt(group: ExperimentGroup, barometers: dict[int, pd.DataFrame | None], 
             snaps = [s.snap_m for s in steps.values() if s.snap_m is not None]
             snap = float(np.median(snaps)) if snaps else None
             flagged = any(s.flagged for s in winners) or agree < len(steps) / 2
+            baro = [s.barometer_m for s in steps.values() if s.barometer_m is not None]
+            if snap is not None and snap > SNAP_FLAG_M and baro:
+                # no floor near where it ended: the barometer's height, not a floor's
+                height, match, flagged = round(float(np.median(baro)), 2), False, True
         else:
             heights = [s.barometer_m for s in steps.values() if s.barometer_m is not None]
             heights = heights or [r.height_m for r in cluster.rides.values()]
             height, agree = round(float(np.median(heights)), 2), len(heights)
             fromFloor = toFloor = ""
-            snap, flagged = None, False
+            snap, flagged, match = None, False, False
         when = pd.Timestamp(cluster.start, unit="ms", tz="UTC").tz_convert("Asia/Jerusalem")
         if snapped and height == 0:
             summary.dropped.append(f"{when:%H:%M:%S} {cluster.direction}: snapped back to "
@@ -586,8 +607,8 @@ def buildGt(group: ExperimentGroup, barometers: dict[int, pd.DataFrame | None], 
             start_ms=int(round(cluster.start)), end_ms=int(round(cluster.end)),
             direction=direction, height_m=float(height), from_floor=fromFloor,
             to_floor=toFloor, phones=cluster.seen, agree=int(agree),
-            snap_m=None if snap is None else round(snap, 2), flagged=bool(flagged),
-            intervals=intervals)))
+            snap_m=None if snap is None else round(snap, 2), floor_match=bool(match),
+            flagged=bool(flagged), intervals=intervals)))
     summary.rides = [r for _, r in kept]
 
     frames = {}
@@ -597,7 +618,9 @@ def buildGt(group: ExperimentGroup, barometers: dict[int, pd.DataFrame | None], 
             interval = ride.intervals.get(str(m.id))
             if interval is None:
                 continue
-            what = (f"{ride.from_floor}→{ride.to_floor}" if snapped
+            what = (f"{ride.from_floor}→{ride.to_floor}" if ride.floor_match
+                    else f"barometer Δh (no floor within {SNAP_FLAG_M:g} m of "
+                         f"{ride.from_floor}→{ride.to_floor})" if snapped
                     else "barometer Δh, not snapped")
             rows.append({"start_ms": interval[0], "end_ms": interval[1],
                          "type": ride.direction, "height_diff_m": ride.height_m,

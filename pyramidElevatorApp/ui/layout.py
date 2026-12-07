@@ -34,7 +34,7 @@ from .configTypes import (
 )
 from . import tables
 from .figures import BAND_LABELS, BAND_STYLES, GRAPH_ROWS, emptyFigure
-from .get_real_world_map import DEFAULT_ENTRANCE_LAYERS, ENTRANCE_LAYERS
+from .mapLayers import DEFAULT_ENTRANCE_LAYERS, ENTRANCE_LAYERS
 
 __all__ = [
     "root", "header", "homePage", "experimentsPage", "experimentsCount", "productionPage",
@@ -692,6 +692,11 @@ def _newRunModal() -> html.Div:
         ], className="row"),
         html.P("With lat/long, only house entrances within 1 km of it are kept.",
                className="status"),
+        dcc.Checklist(id="new-run-refetch", value=[], className="radio",
+                      options=[{"label": " fetch and analyse again (otherwise the "
+                                         "stored run of the same request opens, and "
+                                         "earlier runs' data is reused)",
+                                "value": "on"}]),
         dcc.Loading(html.Div(id="new-run-status", className="status"), type="dot"),
         html.Div([
             html.Button("Cancel", id="new-run-cancel"),
@@ -819,6 +824,10 @@ def walkSection(view: Any, figure: Any, current: int) -> tuple[str, list]:
         {"field": "direction", "headerName": "dir", "maxWidth": 75},
         {"field": "floors", "minWidth": 170},
         {"field": "height_m", "headerName": "Δh m", "maxWidth": 90, "valueFormatter": _SIGNED_2},
+        {"field": "source", "headerName": "Δh from", "maxWidth": 105,
+         "headerTooltip": "floors: the plan's floor difference (the ride ends on a floor); "
+                          "barometer: the barometer's height at the walk's temperature (no "
+                          "floor within 1.5 m, or no floors yet)"},
         {"field": "snap_m", "headerName": "snap m", "maxWidth": 90, "valueFormatter": _NUMBER_2,
          "cellClassRules": {"flagged": "params.value > 0.7"}},
         {"field": "phones", "maxWidth": 85,

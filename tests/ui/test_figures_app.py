@@ -12,7 +12,8 @@ from pyramidElevatorApp.data.uiData.rides import RideDetail, rideDetail
 from pyramidElevatorApp.ui.figures import (
     BAND_LABELS, BAND_STYLES, GRAPH_ROWS, decimate, rideDetailFigure, sensorFigure,
 )
-from pyramidElevatorApp.ui.get_real_world_map import MAP_STYLE, get_real_world_map
+from pyramidElevatorApp.ui.get_real_world_map import MAP_STYLE
+from pyramidElevatorApp.ui.mapLayers import gpsMap
 from pyramidElevatorApp.ui.times import formatLocal
 from tests.package.conftest import T0_MS
 
@@ -27,18 +28,18 @@ def _gps(n=100):
 
 
 def test_map_without_gps_is_still_a_map():
-    figure = get_real_world_map(None)
+    figure = gpsMap(None)
     assert figure.layout.map.style == MAP_STYLE
     assert figure.data[0].type == "scattermap"
     assert "no GPS" in figure.layout.annotations[0].text
-    said = get_real_world_map(None, emptyMessage="this experiment has no GPS fixes")
+    said = gpsMap(None, emptyMessage="this experiment has no GPS fixes")
     assert said.layout.annotations[0].text == "this experiment has no GPS fixes"
 
 
 def test_map_focus_colours_the_span_and_fits_it():
     gps = _gps()
-    whole = get_real_world_map(gps)
-    focused = get_real_world_map(gps, focus=(T0_MS + 10_000, T0_MS + 20_000),
+    whole = gpsMap(gps)
+    focused = gpsMap(gps, focus=(T0_MS + 10_000, T0_MS + 20_000),
                                  markers=[{"lat": 32.0, "lon": 34.8, "label": "#0"}])
     names = [t.name for t in focused.data]
     assert "other fixes" in names and "entrances" in names

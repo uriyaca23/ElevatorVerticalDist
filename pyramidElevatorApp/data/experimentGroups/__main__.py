@@ -16,6 +16,8 @@ Steps (each can be run again; done groups are skipped unless --redo):
                                    every ride of --site / --group: tells elevators apart (JSON)
     skip-ride HH:MM:SS             leave a ride of --group out of the GT (--reason: stairs,
                                    another building, ...); run gt --redo after
+    start-floor FLOOR              give --group's start floor by hand (--reason; "" clears
+                                   it); run gt --redo after
     check-floors [FILE]            how the floors (FILE: an extraction JSON, else the
                                    building's stored one) fit the rides of --building (JSON)
     save-building FILE             store a building JSON (the agents' output)
@@ -48,7 +50,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--relative", action="store_true",
                         help="gt: also groups without floors (heights not snapped)")
     parser.add_argument("--tail", type=int, default=40)
-    parser.add_argument("--reason", help="skip-ride: why the ride isn't this building's elevator")
+    parser.add_argument("--reason", help="skip-ride / start-floor: why")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.WARNING)
     pd.set_option("display.width", 250)
@@ -74,7 +76,7 @@ def main(argv: list[str] | None = None) -> int:
         print(table["locate"].value_counts().to_string())
         print(f"{table['site'].nunique()} sites")
     elif args.step == "weather":
-        pipeline.runWeather(chosen, redo=args.redo)
+        pipeline.runWeather(chosen, redo=args.redo, all_=records)
         print(pipeline.statusTable(store.allGroups())["weather"].value_counts().to_string())
     elif args.step == "gt":
         pipeline.runGt(chosen, redo=args.redo, relative=args.relative)
@@ -99,6 +101,11 @@ def main(argv: list[str] | None = None) -> int:
         record = pipeline.addSkipRide(args.group, args.file, args.reason)
         print(f"{record.id}: the GT leaves out " +
               "; ".join(f"{k.at} ({k.reason})" for k in record.skip_rides))
+    elif args.step == "start-floor":
+        if not args.group or args.file is None or not args.reason:
+            parser.error('start-floor FLOOR --group G --reason TEXT  (FLOOR "" clears it)')
+        record = pipeline.setStartFloor(args.group, args.file, args.reason)
+        print(f"{record.id}: start floor {record.start_floor or '(inferred)'}")
     elif args.step == "levels":
         print(json.dumps(pipeline.elevatorLevels(chosen), ensure_ascii=False, indent=1))
     elif args.step == "check-floors":
