@@ -55,6 +55,8 @@ export interface SessionReview {
 export interface SessionListItem extends SessionRow {
   label_count: number;
   approved_at: string | null;
+  /** Experiment group (one walk on several phones) from the GT label descriptions (lib/groups.ts). */
+  group_id: string | null;
 }
 
 /** A user-drawn ride interval (public.shaft_labels). Outside = everything unlabelled. */

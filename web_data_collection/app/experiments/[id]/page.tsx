@@ -4,6 +4,7 @@ import { AppHeader } from "@/components/AppHeader";
 import { DeleteExperimentButton } from "@/components/DeleteExperimentButton";
 import { ExperimentWorkspace } from "@/components/ExperimentWorkspace";
 import { GramushkaViewer } from "@/components/GramushkaViewer";
+import { GroupSiblings } from "@/components/GroupSiblings";
 import { MetadataSummary } from "@/components/MetadataSummary";
 import { currentExperiment } from "@/lib/currentExperiment";
 import { getSession } from "@/lib/sessions";
@@ -26,7 +27,8 @@ export default function ExperimentPage({ params }: PageProps<"/experiments/[id]"
 async function Experiment({ params }: { params: PageProps<"/experiments/[id]">["params"] }) {
   const id = Number((await params).id);
   if (!Number.isInteger(id)) notFound();
-  const session = await getSession(await currentExperiment(), id);
+  const experiment = await currentExperiment();
+  const session = await getSession(experiment, id);
   if (!session) notFound();
   return (
     <>
@@ -43,6 +45,9 @@ async function Experiment({ params }: { params: PageProps<"/experiments/[id]">["
             />
           }
         />
+        <Suspense fallback={null}>
+          <GroupSiblings experiment={experiment} sessionId={session.id} />
+        </Suspense>
         <GramushkaViewer sessionId={session.id} />
         <ExperimentWorkspace sessionId={session.id} timeZone={session.recording_settings?.timezone ?? "Asia/Jerusalem"} />
       </main>

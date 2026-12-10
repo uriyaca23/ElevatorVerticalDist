@@ -1,8 +1,9 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { deviceName, formatBytes, formatDateTime, formatDuration } from "@/lib/format";
+import { blocksOf, groupBuilding, groupSpan, groupsById, memberSummary, type SessionGroup } from "@/lib/groups";
 import type { SessionListItem } from "@/lib/types";
 
 type SortKey = "id" | "username" | "start_time" | "duration_sec" | "device" | "total_bytes" | "status";
@@ -40,12 +41,15 @@ export function ExperimentsTable({ sessions }: { sessions: SessionListItem[] }) 
   const router = useRouter();
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: "start_time", dir: -1 });
+  const [grouped, setGrouped] = useState(true);
+  // Group headers describe the whole group, also when the filter hides some of its phones.
+  const groups = useMemo(() => groupsById(sessions), [sessions]);
 
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase();
     const filtered = q
       ? sessions.filter((s) =>
-          [s.id, s.username, s.session_tag, deviceName(s), s.recording_settings?.user_info, s.stop_reason]
+          [s.id, s.username, s.session_tag, deviceName(s), s.recording_settings?.user_info, s.stop_reason, s.group_id]
             .join(" ")
             .toLowerCase()
             .includes(q),
@@ -58,6 +62,11 @@ export function ExperimentsTable({ sessions }: { sessions: SessionListItem[] }) 
     });
   }, [sessions, query, sort]);
 
+  const blocks = useMemo(
+    () => (grouped ? blocksOf(rows, groups) : rows.map((s) => ({ group: null, rows: [s] }))),
+    [grouped, rows, groups],
+  );
+
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-3">
@@ -69,7 +78,12 @@ export function ExperimentsTable({ sessions }: { sessions: SessionListItem[] }) 
         />
         <span className="text-sm text-neutral-500">
           {rows.length} of {sessions.length} sessions
+          {grouped && ` · ${blocks.filter((b) => b.group).length} groups`}
         </span>
+        <label className="flex items-center gap-1.5 text-sm text-neutral-600">
+          <input type="checkbox" checked={grouped} onChange={(e) => setGrouped(e.target.checked)} />
+          Group phones by walk
+        </label>
       </div>
       <div className="overflow-x-auto rounded-lg border border-neutral-200 bg-white">
         <table className="w-full text-sm">
@@ -95,11 +109,14 @@ export function ExperimentsTable({ sessions }: { sessions: SessionListItem[] }) 
             </tr>
           </thead>
           <tbody className="divide-y divide-neutral-100">
-            {rows.map((s) => (
+            {blocks.map(({ group, rows: members }) => (
+              <Fragment key={group ? `g:${group.id}` : `s:${members[0].id}`}>
+                {group && <GroupHeader group={group} shown={members.length} colSpan={COLUMNS.length} />}
+                {members.map((s) => (
               <tr
                 key={s.id}
                 onClick={() => router.push(`/experiments/${s.id}`)}
-                className="cursor-pointer hover:bg-blue-50"
+                className={`cursor-pointer hover:bg-blue-50 ${group ? "border-l-4 border-l-indigo-200" : ""}`}
               >
                 <td className="px-3 py-2 tabular-nums text-neutral-500">{s.id}</td>
                 <td className="px-3 py-2 font-medium">{s.username}</td>
@@ -135,6 +152,8 @@ export function ExperimentsTable({ sessions }: { sessions: SessionListItem[] }) 
                   {s.label_count > 0 && <span className="ml-1.5 text-xs text-neutral-500">{s.label_count} rides</span>}
                 </td>
               </tr>
+                ))}
+              </Fragment>
             ))}
             {!rows.length && (
               <tr>
@@ -147,5 +166,36 @@ export function ExperimentsTable({ sessions }: { sessions: SessionListItem[] }) 
         </table>
       </div>
     </div>
+  );
+}
+
+function GroupHeader({ group, shown, colSpan }: { group: SessionGroup; shown: number; colSpan: number }) {
+  const { start, end } = groupSpan(group);
+  const tz = group.members[0]?.recording_settings?.timezone;
+  const building = groupBuilding(group);
+  const n = group.members.length;
+  const approved = group.members.filter((m) => m.approved_at).length;
+  return (
+    <tr className="border-l-4 border-l-indigo-400 bg-indigo-50/60">
+      <td colSpan={colSpan} className="px-3 py-1.5 text-xs text-neutral-700">
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+          <span className="font-semibold text-neutral-900">
+            Walk · {formatDateTime(start, tz)}
+            {end && ` – ${formatDateTime(end, tz).split(", ").at(-1)}`}
+          </span>
+          {building && (
+            <span dir="auto" className="text-neutral-800">
+              {building}
+            </span>
+          )}
+          <span>
+            {n} phone{n === 1 ? "" : "s"}
+            {shown < n && ` (${shown} shown)`}: {group.members.map(memberSummary).join(" · ")}
+          </span>
+          {approved > 0 && <span className="text-green-800">{approved}/{n} approved</span>}
+          <span className="font-mono text-neutral-400">{group.id}</span>
+        </div>
+      </td>
+    </tr>
   );
 }
