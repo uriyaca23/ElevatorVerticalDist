@@ -1,17 +1,32 @@
 import "server-only";
 import { supabase } from "@/lib/clients/supabase";
 import type { Experiment } from "@/lib/experiments";
+import { GROUP_SOURCE, parseGroupId, type SessionGroup } from "@/lib/groups";
 import { getReview, listReviews } from "@/lib/review";
 import type { SessionListItem, SessionRow } from "@/lib/types";
 
+// PostgREST answers at most 1000 rows per request; read whole tables in pages.
+const PAGE = 1000;
+
+interface LabelRow {
+  session_id: number;
+  description: string | null;
+}
+
+interface LabelSummary {
+  count: number;
+  group_id: string | null;
+}
+
 export async function listSessions(exp: Experiment): Promise<SessionListItem[]> {
   const db = supabase();
-  const { data, error } = await db.from(exp.sessions).select("*").order("start_time", { ascending: false });
-  if (error) throw new Error(`${exp.sessions}: ${error.message}`);
-  const [counts, reviews] = await Promise.all([labelCounts(exp), listReviews(exp)]);
-  return (data as SessionRow[])
+  const data = await readAll<SessionRow>(exp.sessions, (from, to) =>
+    db.from(exp.sessions).select("*").order("start_time", { ascending: false }).order("id").range(from, to),
+  );
+  const [labels, reviews] = await Promise.all([labelSummaries(exp), listReviews(exp)]);
+  return data
     .filter((s) => !reviews.get(s.id)?.deleted_at)
-    .map((s) => ({ ...s, label_count: counts.get(s.id) ?? 0, approved_at: reviews.get(s.id)?.approved_at ?? null }));
+    .map((s) => withSummary(s, labels.get(s.id), reviews.get(s.id)?.approved_at ?? null));
 }
 
 /** A session that exists and has not been deleted in the web app, else null. */
@@ -25,14 +40,80 @@ export async function getSession(exp: Experiment, id: number): Promise<SessionRo
   return data as SessionRow | null;
 }
 
+/** The not-deleted sessions of `sessionId`'s experiment group (itself included), or null if it has none. */
+export async function getSessionGroup(exp: Experiment, sessionId: number): Promise<SessionGroup | null> {
+  const db = supabase();
+  const own = await db
+    .from(exp.labels)
+    .select("description")
+    .eq("session_id", sessionId)
+    .like("description", `${GROUP_SOURCE} %`)
+    .limit(1)
+    .retry(false);
+  const groupId = own.error ? null : parseGroupId((own.data as LabelRow[])[0]?.description);
+  if (!groupId) return null;
+
+  // LIKE narrows the read; the exact group comes from parsing (`_` in an id would be a wildcard).
+  const pattern = `${GROUP_SOURCE} ${groupId.replace(/[\\%_]/g, (c) => `\\${c}`)} %`;
+  const tagged = await readAll<LabelRow>(exp.labels, (from, to) =>
+    db.from(exp.labels).select("session_id,description").like("description", pattern).order("id").range(from, to).retry(false),
+  );
+  const ids = [...new Set(tagged.filter((l) => parseGroupId(l.description) === groupId).map((l) => l.session_id))];
+  const [rows, labels, reviews] = await Promise.all([
+    db.from(exp.sessions).select("*").in("id", ids).order("start_time").order("id"),
+    readAll<LabelRow>(exp.labels, (from, to) =>
+      db.from(exp.labels).select("session_id,description").in("session_id", ids).order("id").range(from, to).retry(false),
+    ),
+    listReviews(exp),
+  ]);
+  if (rows.error) throw new Error(`${exp.sessions}: ${rows.error.message}`);
+  const summaries = summarize(labels);
+  const members = (rows.data as SessionRow[])
+    .filter((s) => !reviews.get(s.id)?.deleted_at)
+    .map((s) => withSummary(s, summaries.get(s.id), reviews.get(s.id)?.approved_at ?? null));
+  return { id: groupId, members };
+}
+
+function withSummary(s: SessionRow, labels: LabelSummary | undefined, approved_at: string | null): SessionListItem {
+  return { ...s, label_count: labels?.count ?? 0, group_id: labels?.group_id ?? null, approved_at };
+}
+
 // Before the labels migration is applied (or without the service key)
-// the table is unreadable — the list still renders, just without counts.
-async function labelCounts(exp: Experiment): Promise<Map<number, number>> {
-  const counts = new Map<number, number>();
-  const { data, error } = await supabase().from(exp.labels).select("session_id").retry(false);
-  if (error) return counts;
-  for (const { session_id } of data as { session_id: number }[]) {
-    counts.set(session_id, (counts.get(session_id) ?? 0) + 1);
+// the table is unreadable — the list still renders, just without counts or groups.
+async function labelSummaries(exp: Experiment): Promise<Map<number, LabelSummary>> {
+  try {
+    return summarize(
+      await readAll<LabelRow>(exp.labels, (from, to) =>
+        supabase().from(exp.labels).select("session_id,description").order("id").range(from, to).retry(false),
+      ),
+    );
+  } catch {
+    return new Map();
   }
-  return counts;
+}
+
+/** Label count and experiment group per session (the first group seen, if a session somehow has two). */
+function summarize(labels: LabelRow[]): Map<number, LabelSummary> {
+  const out = new Map<number, LabelSummary>();
+  for (const { session_id, description } of labels) {
+    const s = out.get(session_id) ?? { count: 0, group_id: null };
+    s.count += 1;
+    s.group_id ??= parseGroupId(description);
+    out.set(session_id, s);
+  }
+  return out;
+}
+
+async function readAll<T>(
+  table: string,
+  page: (from: number, to: number) => PromiseLike<{ data: unknown; error: { message: string } | null }>,
+): Promise<T[]> {
+  const out: T[] = [];
+  for (let from = 0; ; from += PAGE) {
+    const { data, error } = await page(from, from + PAGE - 1);
+    if (error) throw new Error(`${table}: ${error.message}`);
+    const rows = data as T[];
+    out.push(...rows);
+    if (rows.length < PAGE) return out;
+  }
 }
