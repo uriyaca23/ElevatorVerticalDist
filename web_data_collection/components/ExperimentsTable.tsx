@@ -42,6 +42,15 @@ export function ExperimentsTable({ sessions }: { sessions: SessionListItem[] }) 
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: "start_time", dir: -1 });
   const [grouped, setGrouped] = useState(true);
+  // Walks start collapsed; this holds the ones the user opened.
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const toggle = (id: string) =>
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
   // Group headers describe the whole group, also when the filter hides some of its phones.
   const groups = useMemo(() => groupsById(sessions), [sessions]);
 
@@ -84,6 +93,19 @@ export function ExperimentsTable({ sessions }: { sessions: SessionListItem[] }) 
           <input type="checkbox" checked={grouped} onChange={(e) => setGrouped(e.target.checked)} />
           Group phones by walk
         </label>
+        {grouped && (
+          <span className="flex gap-2 text-sm">
+            <button
+              className="text-indigo-700 hover:underline"
+              onClick={() => setExpanded(new Set(blocks.flatMap((b) => (b.group ? [b.group.id] : []))))}
+            >
+              Expand all
+            </button>
+            <button className="text-indigo-700 hover:underline" onClick={() => setExpanded(new Set())}>
+              Collapse all
+            </button>
+          </span>
+        )}
       </div>
       <div className="overflow-x-auto rounded-lg border border-neutral-200 bg-white">
         <table className="w-full text-sm">
@@ -111,8 +133,16 @@ export function ExperimentsTable({ sessions }: { sessions: SessionListItem[] }) 
           <tbody className="divide-y divide-neutral-100">
             {blocks.map(({ group, rows: members }) => (
               <Fragment key={group ? `g:${group.id}` : `s:${members[0].id}`}>
-                {group && <GroupHeader group={group} shown={members.length} colSpan={COLUMNS.length} />}
-                {members.map((s) => (
+                {group && (
+                  <GroupHeader
+                    group={group}
+                    shown={members.length}
+                    colSpan={COLUMNS.length}
+                    open={expanded.has(group.id)}
+                    onToggle={() => toggle(group.id)}
+                  />
+                )}
+                {(!group || expanded.has(group.id)) && members.map((s) => (
               <tr
                 key={s.id}
                 onClick={() => router.push(`/experiments/${s.id}`)}
@@ -169,16 +199,40 @@ export function ExperimentsTable({ sessions }: { sessions: SessionListItem[] }) 
   );
 }
 
-function GroupHeader({ group, shown, colSpan }: { group: SessionGroup; shown: number; colSpan: number }) {
+function GroupHeader({
+  group,
+  shown,
+  colSpan,
+  open,
+  onToggle,
+}: {
+  group: SessionGroup;
+  shown: number;
+  colSpan: number;
+  open: boolean;
+  onToggle: () => void;
+}) {
   const { start, end } = groupSpan(group);
   const tz = group.members[0]?.recording_settings?.timezone;
   const building = groupBuilding(group);
   const n = group.members.length;
   const approved = group.members.filter((m) => m.approved_at).length;
   return (
-    <tr className="border-l-4 border-l-indigo-400 bg-indigo-50/60">
+    <tr onClick={onToggle} className="cursor-pointer border-l-4 border-l-indigo-400 bg-indigo-50/60 hover:bg-indigo-100/70">
       <td colSpan={colSpan} className="px-3 py-1.5 text-xs text-neutral-700">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-label={open ? "Collapse walk" : "Expand walk"}
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggle();
+            }}
+            className={`w-3 text-neutral-500 transition-transform ${open ? "rotate-90" : ""}`}
+          >
+            ▶
+          </button>
           <span className="font-semibold text-neutral-900">
             Walk · {formatDateTime(start, tz)}
             {end && ` – ${formatDateTime(end, tz).split(", ").at(-1)}`}
