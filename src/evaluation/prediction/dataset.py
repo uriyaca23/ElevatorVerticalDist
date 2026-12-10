@@ -19,7 +19,7 @@ from typing import Iterable, Optional
 import numpy as np
 import pandas as pd
 
-from src.data.loader import (
+from src.evaluation.experiments import (
     getExperimentData,
     list_structured_experiments,
     load_experiment_index,

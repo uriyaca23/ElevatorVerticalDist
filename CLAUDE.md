@@ -82,9 +82,10 @@ use hand-labelled intervals. The experiments live in Supabase
 (`shaft_sessions`, GT rides in `shaft_labels`) and the Firebase bucket
 `nahori-shaft`; `pyramidElevatorApp/data/dbFetching/dbFetchingExperiment/` fetches them and
 caches them in `pyramidElevatorApp/data/localData/` (see
-`pyramidElevatorApp/data/CLAUDE.md`). The evaluation harnesses
-still import the old, deleted `src.data.loader` and won't run until they are
-moved onto `dbFetchingExperiment`.
+`pyramidElevatorApp/data/CLAUDE.md`). The evaluation harnesses read the
+experiments through `src/evaluation/experiments.py`, an adapter on
+`dbFetchingExperiment`; `--deployed` runs each algorithm with its
+`hyperparameters.yaml` instead of the research settings.
 
 ## Setup
 

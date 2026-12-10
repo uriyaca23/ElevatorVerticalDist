@@ -29,7 +29,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from src.data.loader import getExperimentData, resolve_experiments
+from src.evaluation.experiments import getExperimentData, resolve_experiments
 from pyramidElevatorDist.segmentation.algorithms.configTypes import (
     SEGMENT_ALGORITHM_CONFIG,
     SegmentAlgorithm,

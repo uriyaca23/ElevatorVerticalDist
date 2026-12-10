@@ -84,7 +84,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from src.data.loader import (
+from src.evaluation.experiments import (
     add_selection_args,
     resolve_experiments,
 )
@@ -94,7 +94,7 @@ from pyramidElevatorDist.prediction.algorithms import (
     PredictAlgorithm,
     PredictionAlgorithmFactory,
 )
-from src.evaluation.research_settings import research_overrides
+from src.evaluation.research_settings import evaluation_overrides
 
 from .dataset import build_segment_records
 from .figures import fig_compare_algorithms, save_all_figures
@@ -151,6 +151,7 @@ def _run_evaluation(
     *,
     calibrate: bool,
     reconstruct: str = "none",
+    deployed: bool = False,
 ) -> dict[str, dict]:
     """Predict with each algorithm and render a figure bundle + metrics
     into a ``noise -> algorithm -> acceptance`` tree under ``run_dir``.
@@ -168,7 +169,8 @@ def _run_evaluation(
         t0 = time.time()
         p = PredictionAlgorithmFactory.from_config(PREDICT_ALGORITHM_CONFIG(
             algorithm=algo_enum,
-            overrides=research_overrides(algo_enum, reconstruct=reconstruct)))
+            overrides=evaluation_overrides(algo_enum, deployed,
+                                           reconstruct=reconstruct)))
 
         calib: dict | None = None
         if calibrate:
@@ -253,6 +255,11 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     add_selection_args(p)
     p.add_argument(
+        "--deployed", action="store_true",
+        help="Run each algorithm with its deployed hyperparameters.yaml "
+             "settings (no research overrides: a_vert at the native rate).",
+    )
+    p.add_argument(
         "--calibrate", action="store_true",
         help="Refit the conformal multiplier on the resolved segments and "
              "overwrite each algorithm's committed calibration.json "
@@ -301,7 +308,8 @@ def main(argv: list[str] | None = None) -> int:
     for n, e in ALGORITHMS.items():
         c = PREDICT_ALGORITHM_CONFIG(
             algorithm=e,
-            overrides=research_overrides(e, reconstruct=args.reconstruct))
+            overrides=evaluation_overrides(e, args.deployed,
+                                           reconstruct=args.reconstruct))
         cfg_dump[n] = {
             "algorithm": c.algorithm.value,
             "config_path": str(c.config_path),
@@ -346,13 +354,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"orientation reconstruction: {args.reconstruct}")
     summary = _run_evaluation(
         records, run_dir, calibrate=args.calibrate,
-        reconstruct=args.reconstruct,
+        reconstruct=args.reconstruct, deployed=args.deployed,
     )
 
     metrics = {
         "kind": args.kind,
         "calibrated": args.calibrate,
         "reconstruct": args.reconstruct,
+        "deployed": args.deployed,
         "n_segments": len(records),
         "by_noise": summary,
     }

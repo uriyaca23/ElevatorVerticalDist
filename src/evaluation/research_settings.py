@@ -21,7 +21,7 @@ from pyramidElevatorDist.segmentation.algorithms import (
     SegmentationAlgorithmFactory,
 )
 
-__all__ = ["RESEARCH_OVERRIDES", "research_overrides"]
+__all__ = ["RESEARCH_OVERRIDES", "evaluation_overrides", "research_overrides"]
 
 #: a_vert at the native sample rate.
 RESEARCH_OVERRIDES: dict[str, Any] = {"input_signal": "a_vert", "resample_hz": None}
@@ -42,3 +42,23 @@ def research_overrides(algorithm: SegmentAlgorithm | PredictAlgorithm,
     fields = factory.get(algorithm).CONFIG_MODEL.model_fields
     merged = {**RESEARCH_OVERRIDES, **extra}
     return {k: v for k, v in merged.items() if k in fields}
+
+
+def evaluation_overrides(algorithm: SegmentAlgorithm | PredictAlgorithm,
+                         deployed: bool = False,
+                         **extra: Any) -> dict[str, Any]:
+    """The ``overrides`` an evaluation run builds ``algorithm`` with.
+
+    :func:`research_overrides` by default. With ``deployed`` the algorithm
+    runs as its ``hyperparameters.yaml`` sets it: only ``extra`` is applied
+    (where the config has that field), and ``reconstruct="none"`` — the
+    harnesses' default — is dropped so it never replaces the YAML's method.
+    """
+    if not deployed:
+        return research_overrides(algorithm, **extra)
+    factory = (SegmentationAlgorithmFactory
+               if isinstance(algorithm, SegmentAlgorithm)
+               else PredictionAlgorithmFactory)
+    fields = factory.get(algorithm).CONFIG_MODEL.model_fields
+    return {k: v for k, v in extra.items()
+            if k in fields and not (k == "reconstruct" and v == "none")}

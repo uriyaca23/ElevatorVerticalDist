@@ -70,7 +70,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from src.data.loader import (
+from src.evaluation.experiments import (
     add_selection_args,
     getExperimentData,
     load_experiment_index,
@@ -81,7 +81,7 @@ from pyramidElevatorDist.segmentation.algorithms.configTypes import (
     SEGMENT_ALGORITHM_CONFIG,
     SegmentAlgorithm,
 )
-from src.evaluation.research_settings import research_overrides
+from src.evaluation.research_settings import evaluation_overrides
 from pyramidElevatorDist.metrics import IntervalPredictionMetrics
 
 from . import evaluator, plots as live_plots, report_plots
@@ -403,6 +403,11 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     add_selection_args(p)
     p.add_argument(
+        "--deployed", action="store_true",
+        help="Run each algorithm with its deployed hyperparameters.yaml "
+             "settings (no research overrides: a_vert at the native rate).",
+    )
+    p.add_argument(
         "--reconstruct", default="none", choices=RECONSTRUCT_CHOICES,
         help="Accel+gyro orientation reconstruction applied as the first "
              "step of the ACC detector (default: none = raw accelerometer). "
@@ -436,7 +441,8 @@ def main(argv: list[str] | None = None) -> int:
     algorithm = SegmentAlgorithm(args.algorithm)
     cfg = SEGMENT_ALGORITHM_CONFIG(
         algorithm=algorithm,
-        overrides=research_overrides(algorithm, reconstruct=args.reconstruct),
+        overrides=evaluation_overrides(algorithm, args.deployed,
+                                       reconstruct=args.reconstruct),
     )
     if args.reconstruct != "none":
         print(f"orientation reconstruction: {args.reconstruct}")
