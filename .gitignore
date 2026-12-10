@@ -16,7 +16,11 @@ dist/
 .DS_Store
 desktop.ini
 Thumbs.db
-.claude/
+.claude/*
+!.claude/skills/
+.claude/skills/*
+# the GT-review skill is shared (no keys in it)
+!.claude/skills/gt-review/
 
 # Local snapshot of uncommitted files (copyUncommitedFileToChangeFolder skill)
 change/

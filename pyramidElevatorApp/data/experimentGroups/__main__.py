@@ -16,6 +16,10 @@ Steps (each can be run again; done groups are skipped unless --redo):
                                    every ride of --site / --group: tells elevators apart (JSON)
     skip-ride HH:MM:SS             leave a ride of --group out of the GT (--reason: stairs,
                                    another building, ...); run gt --redo after
+    split-ride AT_MS               cut a ride of --group in two at a stop every phone's
+                                   segmentor merged: AT_MS is the stop's middle (epoch ms) on
+                                   recording --experiment's clock, --stop its length in s
+                                   (default 4), --reason why; run gt --redo after
     start-floor FLOOR              give --group's start floor by hand (--reason; "" clears
                                    it); run gt --redo after
     check-floors [FILE]            how the floors (FILE: an extraction JSON, else the
@@ -50,7 +54,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--relative", action="store_true",
                         help="gt: also groups without floors (heights not snapped)")
     parser.add_argument("--tail", type=int, default=40)
-    parser.add_argument("--reason", help="skip-ride / start-floor: why")
+    parser.add_argument("--reason", help="skip-ride / split-ride / start-floor: why")
+    parser.add_argument("--experiment", type=int, help="split-ride: the recording AT_MS is on")
+    parser.add_argument("--stop", type=float, default=4.0, help="split-ride: the stop's length (s)")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.WARNING)
     pd.set_option("display.width", 250)
@@ -101,6 +107,13 @@ def main(argv: list[str] | None = None) -> int:
         record = pipeline.addSkipRide(args.group, args.file, args.reason)
         print(f"{record.id}: the GT leaves out " +
               "; ".join(f"{k.at} ({k.reason})" for k in record.skip_rides))
+    elif args.step == "split-ride":
+        if not args.group or not args.file or args.experiment is None or not args.reason:
+            parser.error("split-ride AT_MS --group G --experiment E --reason TEXT [--stop S]")
+        record = pipeline.addSplitRide(args.group, int(args.file), args.experiment,
+                                       args.reason, args.stop)
+        print(f"{record.id}: the GT splits " +
+              "; ".join(f"{k.at} ({k.reason})" for k in record.split_rides))
     elif args.step == "start-floor":
         if not args.group or args.file is None or not args.reason:
             parser.error('start-floor FLOOR --group G --reason TEXT  (FLOOR "" clears it)')

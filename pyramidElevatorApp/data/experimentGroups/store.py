@@ -32,7 +32,7 @@ from .grouping import ExperimentGroup
 
 __all__ = [
     "STEPS", "Position", "Location", "Temperature", "GtRide", "GtSummary",
-    "SkipRide", "GroupRecord", "Building",
+    "SkipRide", "SplitRide", "GroupRecord", "Building",
     "groupKey", "loadGroup", "saveGroup", "allGroups", "saveIndex", "groupOf",
     "experimentFacts",
     "loadSites", "saveSites",
@@ -140,6 +140,34 @@ class SkipRide(BaseModel):
         return f"{h:02d}:{m:02d}:{s:02d}"
 
 
+class SplitRide(BaseModel):
+    """A ride the GT cuts in two, listed by hand (the GT-review agents, the
+    user): two rides with a short stop between them that every phone's
+    barometer segmentor merged into one. ``at_ms`` is the middle of the stop
+    (Unix-epoch ms) on recording ``experiment``'s clock; the first ride ends
+    ``stop_s / 2`` before it and the second starts ``stop_s / 2`` after it."""
+
+    at_ms: int
+    experiment: int
+    stop_s: float = 4.0
+    reason: str
+
+    @field_validator("stop_s")
+    @classmethod
+    def _stopLength(cls, value: float) -> float:
+        if not 0.0 < value <= 120.0:
+            raise ValueError(f"the stop must last 0–120 s, not {value}")
+        return float(value)
+
+    @property
+    def at(self) -> str:
+        """The stop's middle as a local ``HH:MM:SS``."""
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        return (datetime.fromtimestamp(self.at_ms / 1000.0, ZoneInfo("Asia/Jerusalem"))
+                .strftime("%H:%M:%S"))
+
+
 class GroupRecord(BaseModel):
     group: ExperimentGroup
     location: Location | None = None
@@ -147,6 +175,7 @@ class GroupRecord(BaseModel):
     building: str | None = None          #: a Building id
     start_floor: str | None = None       #: set by hand: overrides the inferred one
     skip_rides: list[SkipRide] = []      #: rides the GT leaves out (listed by hand)
+    split_rides: list[SplitRide] = []    #: merged rides the GT cuts in two (listed by hand)
     #: what the old experiments had typed in (their first recording's
     #: ``recording_settings``): exp_name, location, start_floor,
     #: temperature_c, gramushka_path, experiment_type

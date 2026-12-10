@@ -337,6 +337,7 @@ def _lineUp(record: GroupRecord, barometers: dict[int, pd.DataFrame | None],
         record.note("gt", f"GPS unreadable for the outdoor check: {type(e).__name__}: {e}")
         fixes = None
     line = groundTruth.dropOutdoorRides(line, fixes, _buildingPoint(record, building))
+    line = groundTruth.splitListedRides(line, record.split_rides, barometers)
     return groundTruth.dropListedRides(line, record.skip_rides)
 
 
@@ -368,6 +369,30 @@ def addSkipRide(groupId: str, at: str, reason: str) -> GroupRecord:
     skip = store.SkipRide(at=at, reason=reason.strip())
     record.skip_rides = [k for k in record.skip_rides if k.at != skip.at] + [skip]
     record.note("gt", f"ride at {skip.at} to be left out: {skip.reason}")
+    store.saveGroup(record)
+    return record
+
+
+def addSplitRide(groupId: str, atMs: int, experiment: int, reason: str,
+                 stopS: float = 4.0) -> GroupRecord:
+    """List a ride of the group for the GT to cut in two (see
+    :class:`store.SplitRide`): ``atMs`` is the middle of the stop on
+    recording ``experiment``'s clock. Listing a stop within 2 s of a listed
+    one replaces it. Raises ``ValueError`` for an unknown group, a
+    recording not in it, or no reason."""
+    record = store.loadGroup(groupId)
+    if record is None:
+        raise ValueError(f"there is no group {groupId!r}")
+    if int(experiment) not in {m.id for m in record.group.members}:
+        raise ValueError(f"recording {experiment} is not in group {groupId}")
+    if not reason.strip():
+        raise ValueError("give the reason")
+    split = store.SplitRide(at_ms=int(atMs), experiment=int(experiment), stop_s=stopS,
+                            reason=reason.strip())
+    record.split_rides = [s for s in record.split_rides
+                          if not (s.experiment == split.experiment
+                                  and abs(s.at_ms - split.at_ms) <= 2000)] + [split]
+    record.note("gt", f"ride through {split.at} to be split in two: {split.reason}")
     store.saveGroup(record)
     return record
 

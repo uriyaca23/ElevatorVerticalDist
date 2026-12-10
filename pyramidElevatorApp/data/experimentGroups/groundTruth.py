@@ -12,7 +12,9 @@ building's floors.
    A "ride" the phones' GPS saw outdoors (:func:`dropOutdoorRides`: accurate fixes that move, or
    that are far from the building) was a walk or a drive, not an elevator;
    rides listed by hand (:func:`dropListedRides`: stairs, another
-   building) are left out too.
+   building) are left out too, and rides listed by hand as two merged
+   ones (:func:`splitListedRides`: a short stop every phone's segmentor
+   smoothed over) are cut in two.
 4. Each phone walks the rides over the floors (:func:`uiData.gramushka.floorWalk`:
    from the start floor, its barometer's change over and between the
    rides, snapped to the nearest floor); a ride's height is the one most
@@ -57,6 +59,7 @@ __all__ = [
     "RIDE_GPS_ACCURATE_M", "RIDE_GPS_FIXES", "RIDE_MOVED_M", "RIDE_AWAY_M",
     "TEMPERATURE_RANGE_C", "TEMPERATURE_STEP_C",
     "PhoneRide", "LineUp", "phoneRides", "lineUp", "dropOutdoorRides", "dropListedRides",
+    "splitListedRides",
     "SKIP_WITHIN_S", "PREVIOUS_SLACK_M", "entranceFloor",
     "fitTemperature", "dropMinorityRides", "duplicateStreams",
     "fitStartFloor", "chooseStartFloor", "buildGt",
@@ -371,6 +374,53 @@ def dropListedRides(line: LineUp | None, skips: Iterable) -> LineUp | None:
         line.dropped.append(f"{_clock(c.start)} {c.direction} {np.median(heights):+.2f} m: "
                             f"listed by hand: {hit.reason}")
     line.clusters = kept
+    return line
+
+
+def splitListedRides(line: LineUp | None, splits: Iterable,
+                     barometers: dict[int, pd.DataFrame | None] | None = None) -> LineUp | None:
+    """The line-up with the rides listed by hand cut in two (``store.SplitRide``:
+    ``at_ms`` on recording ``experiment``'s clock, the middle of a stop of
+    ``stop_s``): two rides with a short stop between them that every phone's
+    segmentor merged (one phone seeing them apart is handled by
+    :func:`_splitMerged`). Each phone's ride is cut at the same moment on its
+    own clock; a leg's height is its barometer's change (else the ride's,
+    shared by duration). A split whose time is in no ride is noted in
+    ``line.dropped``."""
+    splits = list(splits or [])
+    if line is None or not splits:
+        return line
+    for split in sorted(splits, key=lambda s: s.at_ms):
+        at = split.at_ms - line.offsets.get(split.experiment, 0)    # the reference clock
+        half = 500.0 * split.stop_s
+        cluster = next((c for c in line.clusters if c.start + half < at < c.end - half), None)
+        if cluster is None:
+            line.dropped.append(f"{_clock(at)}: listed to split ({split.reason}), "
+                                f"but no ride runs through it")
+            continue
+        first, second = _Cluster(cluster.direction), _Cluster(cluster.direction)
+        for eid, ride in cluster.rides.items():
+            offset = line.offsets.get(eid, 0)
+            cut = at + offset
+            if not ride.start_ms + half < cut < ride.end_ms - half:
+                continue        # this phone's ride doesn't run through the stop: leave it out
+            for leg, (a, b) in ((first, (ride.start_ms, cut - half)),
+                                (second, (cut + half, ride.end_ms))):
+                dh = (barometerDh(barometers[eid], a, b, None)
+                      if barometers and barometers.get(eid) is not None else None)
+                if dh is None:
+                    dh = ride.height_m * (b - a) / (ride.end_ms - ride.start_ms - 2 * half)
+                leg.rides[eid] = PhoneRide(a, b, ride.direction, float(dh))
+                leg.starts.append(a - offset)
+                leg.ends.append(b - offset)
+        if not first.rides:
+            line.dropped.append(f"{_clock(at)}: listed to split ({split.reason}), "
+                                f"but no phone's ride runs through the stop")
+            continue
+        first.merged = set(cluster.merged)
+        second.merged = set(cluster.merged)
+        i = line.clusters.index(cluster)
+        line.clusters[i:i + 1] = [first, second]
     return line
 
 

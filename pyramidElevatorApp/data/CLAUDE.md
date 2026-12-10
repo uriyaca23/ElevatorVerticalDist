@@ -116,15 +116,17 @@ The GT is the rides the phones' barometers agree on, walked over the floors
 by `uiData.gramushka.floorWalk` (`check-floors` runs it without saving). It is saved as each recording's local GT
 edit, and nothing goes to Supabase until it is pushed from the UI. Rides that
 aren't the building's elevator (stairs, another building) are listed per group
-with `skip-ride` and left out; `levels` gives each phone's absolute floor
+with `skip-ride` and left out; two rides every phone's segmentor merged across
+a short stop are listed with `split-ride` and cut in two (the `gt-review`
+skill finds both); `levels` gives each phone's absolute floor
 levels, to tell elevators apart.
 
 How to run it:
 
 - Command line: `uv run python -m pyramidElevatorApp.data.experimentGroups <step>`.
 - State: `workspace/groups/`, `workspace/buildings/` and `workspace/weather/`.
-- The agents' tasks are the skills in `.claude/skills/` (git-ignored);
-  start with `exp-groups-pipeline`.
+- The agents' tasks are the skills in `.claude/skills/` (git-ignored, but
+  `gt-review` is in the repo); start with `exp-groups-pipeline`.
 
 `uiData.gramushka.experimentPlan` / `experimentGramushka` and the
 experiments list use a group's plan, weather temperature and start floor

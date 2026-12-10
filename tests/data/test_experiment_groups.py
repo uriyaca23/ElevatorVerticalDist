@@ -379,6 +379,53 @@ def test_rides_listed_by_hand_are_left_out():
     assert store.SkipRide(at="9:05:07", reason="x").at == "09:05:07"
 
 
+def _mergedBarometer(shift_ms: int) -> pd.DataFrame:
+    """Up 3 m (20-26 s), a 4 s stop, up 6 m (30-40 s)."""
+    t = np.arange(0, 70, 0.5)
+    altitude = np.interp(t, [0, 20, 26, 30, 40, 70], [0, 0, 3, 3, 9, 9])
+    pressure = 1013.25 * (1.0 - altitude / (288.15 / 0.0065)) ** 5.255
+    return pd.DataFrame({"timestamp_ms": (T0 + shift_ms + t * 1000).astype("int64"),
+                         "pressure": pressure})
+
+
+def test_a_ride_listed_by_hand_is_split_at_its_stop():
+    # every phone's segmentor merged the two rides into one up 9 m (20-40 s)
+    found = {eid: [PhoneRide(T0 + shift + 20_000, T0 + shift + 40_000, "up", 9.0)]
+             for eid, shift in ((11, 0), (12, 2000))}
+    barometers = {11: _mergedBarometer(0), 12: _mergedBarometer(2000)}
+    line = gtm.lineUp(found, barometers=barometers)
+    assert len(line.clusters) == 1
+    split = store.SplitRide(at_ms=T0 + 2000 + 28_000, experiment=12, stop_s=4, reason="stop")
+    line = gtm.splitListedRides(line, [split], barometers)
+    assert [c.direction for c in line.clusters] == ["up", "up"]
+    first, second = line.clusters
+    assert first.end == pytest.approx(T0 + 26_000) and second.start == pytest.approx(T0 + 30_000)
+    assert first.rides[12].end_ms == pytest.approx(T0 + 2000 + 26_000)     # its own clock
+    assert first.rides[11].height_m == pytest.approx(3.0, abs=0.1)
+    assert second.rides[12].height_m == pytest.approx(6.0, abs=0.1)
+    # a split through no ride is noted and changes nothing
+    stray = store.SplitRide(at_ms=T0 + 60_000, experiment=11, reason="x")
+    line = gtm.splitListedRides(line, [stray], barometers)
+    assert len(line.clusters) == 2 and "no ride runs through it" in line.dropped[-1]
+    assert gtm.splitListedRides(line, [], barometers) is line
+    with pytest.raises(ValueError):
+        store.SplitRide(at_ms=T0, experiment=11, stop_s=0, reason="x")
+
+
+def test_split_ride_is_stored_with_the_group():
+    pipeline.runGroup(pd.DataFrame([_row(11, "a", T0, 3), _row(12, "b", T0, 3)]))
+    gid = store.allGroups()[0].id
+    pipeline.addSplitRide(gid, T0 + 28_000, 11, "two rides", stopS=5)
+    record = pipeline.addSplitRide(gid, T0 + 29_000, 11, "two rides, 4 s stop", stopS=4)
+    assert [(k.at_ms, k.stop_s, k.reason) for k in store.loadGroup(gid).split_rides] == [
+        (T0 + 29_000, 4.0, "two rides, 4 s stop")]               # within 2 s: replaced
+    with pytest.raises(ValueError):
+        pipeline.addSplitRide(gid, T0, 99, "not in the group")
+    with pytest.raises(ValueError):
+        pipeline.addSplitRide(gid, T0, 11, " ")
+    assert record.log[-1].endswith("two rides, 4 s stop")
+
+
 def test_a_start_floor_given_by_hand():
     pipeline.runGroup(pd.DataFrame([_row(11, "a", T0, 3), _row(12, "b", T0, 3)]))
     gid = store.allGroups()[0].id

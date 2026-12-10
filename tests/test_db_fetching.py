@@ -58,6 +58,17 @@ def test_barometer_keeps_the_altitude():
     assert list(frame.columns) == ["timestamp_ms", "pressure", "altitude"]
 
 
+@pytest.mark.parametrize("cut", ['"2026-0', '"2026-04-09T23:46:12.017+0300","1009.6'])
+def test_an_upload_cut_off_midline_loses_only_that_line(cut):
+    frame = remote.parseSensorCsv(BARO_CSV + cut, ("pressure",))
+    assert frame["timestamp_ms"].tolist() == [T0]
+
+
+def test_a_last_line_without_newline_is_kept():
+    whole = BARO_CSV + '"2026-04-09T23:46:12.017+0300","1009.6","69.3"'
+    assert len(remote.parseSensorCsv(whole, ("pressure",))) == 2
+
+
 def test_missing_required_column_is_an_error():
     with pytest.raises(ValueError, match="missing"):
         remote.parseSensorCsv('"timestamp","x"\n', ("x", "y", "z"))

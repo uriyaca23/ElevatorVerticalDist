@@ -410,9 +410,25 @@ def parseNmea(text: str, timezone: str = DEFAULT_TIMEZONE) -> pd.DataFrame:
 
 
 def _readCsv(text: str) -> pd.DataFrame:
-    raw = pd.read_csv(io.StringIO(text), dtype=str, skipinitialspace=True)
+    raw = pd.read_csv(io.StringIO(_dropCutLastLine(text)), dtype=str,
+                      skipinitialspace=True)
     raw.columns = [str(c).strip() for c in raw.columns]
     return raw
+
+
+def _dropCutLastLine(text: str) -> str:
+    """``text`` without its last line when an upload cut it off midway (no
+    final newline, and an open quote or fewer fields than the header): such
+    a line makes the whole file unreadable (experiment 477)."""
+    if not text or text.endswith("\n"):
+        return text
+    cut = text.rfind("\n")
+    if cut < 0:
+        return text
+    last, header = text[cut + 1:], text[:text.find("\n")]
+    if last.count('"') % 2 or last.count(",") < header.count(","):
+        return text[:cut + 1]
+    return text
 
 
 def _requireColumns(raw: pd.DataFrame, columns: Sequence[str]) -> None:
