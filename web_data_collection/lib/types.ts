@@ -1,6 +1,7 @@
 // Types shared between server code and client components.
 import type { RideType, Segment } from "@/lib/barometer";
 import type { StayClass, StaySegment } from "@/lib/gpsStay";
+import type { NoiseSummary } from "@/lib/noise";
 
 export type { RideType, Segment, StayClass, StaySegment };
 
@@ -57,6 +58,8 @@ export interface SessionListItem extends SessionRow {
   approved_at: string | null;
   /** Experiment group (one walk on several phones) from the GT label descriptions (lib/groups.ts). */
   group_id: string | null;
+  /** From the app's GT file; null when the session has none (noise unknown). */
+  noise: NoiseSummary | null;
 }
 
 /** A user-drawn ride interval (public.shaft_labels). Outside = everything unlabelled. */
@@ -76,11 +79,14 @@ export interface Series {
   [column: string]: number[];
 }
 
-/** One row of the app's ground-truth file (`files.gt`): a free-text label over a time span. */
+/** One row of the app's ground-truth file (`files.gt`): a free-text label over a time span.
+ * Newer app versions also write a `kind` (the class, e.g. "disturbance") and log instant
+ * events, so `end_ms === start_ms` is a point in time, not an error. */
 export interface GtInterval {
   start_ms: number;
   end_ms: number;
   label: string;
+  kind?: string;
 }
 
 export interface SensorPayload {

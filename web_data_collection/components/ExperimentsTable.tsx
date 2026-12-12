@@ -5,8 +5,9 @@ import { Fragment, useMemo, useState } from "react";
 import { deviceName, formatBytes, formatDateTime, formatDuration } from "@/lib/format";
 import { blocksOf, groupBuilding, groupSpan, groupsById, memberSummary, type SessionGroup } from "@/lib/groups";
 import type { SessionListItem } from "@/lib/types";
+import { NoiseBadge } from "./NoiseBadge";
 
-type SortKey = "id" | "username" | "start_time" | "duration_sec" | "device" | "total_bytes" | "status";
+type SortKey = "id" | "username" | "start_time" | "duration_sec" | "device" | "total_bytes" | "status" | "noise";
 
 const COLUMNS: { key: SortKey | null; label: string; className?: string }[] = [
   { key: "id", label: "ID" },
@@ -18,6 +19,7 @@ const COLUMNS: { key: SortKey | null; label: string; className?: string }[] = [
   { key: "total_bytes", label: "Size", className: "text-right" },
   { key: null, label: "Note" },
   { key: null, label: "Stop" },
+  { key: "noise", label: "Noise" },
   { key: "status", label: "Status" },
 ];
 
@@ -33,6 +35,8 @@ function sortValue(s: SessionListItem, key: SortKey): string | number {
   if (key === "device") return deviceName(s);
   if (key === "start_time") return s.start_time ?? "";
   // Approved first, then labelled-in-progress, then untouched.
+  // Noisy (most events first), then clean, then no GT file (unknown).
+  if (key === "noise") return s.noise ? s.noise.count : -1;
   if (key === "status") return (s.approved_at ? 2_000_000 : 0) + s.label_count;
   return (s[key] as string | number | null) ?? 0;
 }
@@ -171,6 +175,9 @@ export function ExperimentsTable({ sessions }: { sessions: SessionListItem[] }) 
                   {s.recording_settings?.user_info ?? ""}
                 </td>
                 <td className="whitespace-nowrap px-3 py-2 text-neutral-500">{s.stop_reason ?? "—"}</td>
+                <td className="px-3 py-2">
+                  <NoiseBadge noise={s.noise} />
+                </td>
                 <td className="whitespace-nowrap px-3 py-2">
                   {s.approved_at ? (
                     <span className="rounded bg-green-700 px-1.5 py-0.5 text-xs font-medium text-white">✓ approved</span>

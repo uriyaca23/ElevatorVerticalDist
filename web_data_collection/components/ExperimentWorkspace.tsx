@@ -7,6 +7,7 @@ import { formatClock, formatDateTime } from "@/lib/format";
 import type { GtInterval, Label, SensorPayload, SessionReview } from "@/lib/types";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { GpsMap } from "./GpsMap";
+import { isNoise, noiseName } from "@/lib/noise";
 import { gtColors } from "./gnssStyle";
 import { SensorCharts, type Mode, type View } from "./SensorCharts";
 
@@ -570,19 +571,21 @@ function Legend() {
   );
 }
 
+const isNoiseLabel = (gt: GtInterval[], label: string) => gt.some((g) => g.label === label && isNoise(g));
+
 /** Ground truth recorded in the phone app (`files.gt`), read-only. */
 function GroundTruthList({ gt, timeZone, onZoom }: { gt: GtInterval[]; timeZone: string; onZoom: (s: { start_ms: number; end_ms: number }) => void }) {
   const colors = gtColors(gt.map((g) => g.label));
   return (
     <details open className="text-xs">
       <summary className="cursor-pointer font-semibold text-neutral-700">
-        Ground truth (from app) <span className="font-normal text-neutral-500">· {gt.length}</span>
+        Ground truth (from app) <span className="font-normal text-neutral-500">· {gt.length - gt.filter(isNoise).length} + {gt.filter(isNoise).length} noise</span>
       </summary>
       <div className="mt-1 flex flex-wrap gap-2">
         {[...colors].map(([label, color]) => (
           <span key={label} className="flex items-center gap-1">
             <span className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: color }} />
-            {label || "—"}
+            {isNoiseLabel(gt, label) ? noiseName(label) : label || "—"}
           </span>
         ))}
       </div>
@@ -590,9 +593,10 @@ function GroundTruthList({ gt, timeZone, onZoom }: { gt: GtInterval[]; timeZone:
         {gt.map((g, i) => (
           <li key={i} className="flex cursor-pointer items-center gap-2 rounded px-1 hover:bg-neutral-50" onClick={() => onZoom(g)}>
             <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: colors.get(g.label) }} />
-            <span className="w-16 truncate">{g.label || "—"}</span>
-            <span>{formatClock(g.start_ms, timeZone).slice(0, 10)}</span>
-            <span className="ml-auto text-neutral-500">{((g.end_ms - g.start_ms) / 1000).toFixed(1)}s</span>
+            <span className="min-w-0 flex-1 truncate" title={g.label}>{isNoise(g) ? noiseName(g.label) : g.label || "—"}</span>
+            {g.kind && <span className={`shrink-0 rounded px-1 ${isNoise(g) ? "bg-red-50 text-red-700" : "bg-neutral-100 text-neutral-600"}`}>{isNoise(g) ? "noise" : g.kind}</span>}
+            <span className="shrink-0">{formatClock(g.start_ms, timeZone).slice(0, 10)}</span>
+            <span className="shrink-0 text-neutral-500">{g.end_ms > g.start_ms ? `${((g.end_ms - g.start_ms) / 1000).toFixed(1)}s` : "instant"}</span>
           </li>
         ))}
         {!gt.length && <li className="text-neutral-500">The file has no rows.</li>}

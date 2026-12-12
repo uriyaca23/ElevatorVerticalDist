@@ -6,8 +6,10 @@ import { ExperimentWorkspace } from "@/components/ExperimentWorkspace";
 import { GramushkaViewer } from "@/components/GramushkaViewer";
 import { GroupSiblings } from "@/components/GroupSiblings";
 import { MetadataSummary } from "@/components/MetadataSummary";
+import { NoiseSection } from "@/components/NoiseSection";
 import { currentExperiment } from "@/lib/currentExperiment";
-import { getSession } from "@/lib/sessions";
+import type { SessionRow } from "@/lib/types";
+import { getSession, sessionNoise } from "@/lib/sessions";
 
 export default function ExperimentPage({ params }: PageProps<"/experiments/[id]">) {
   return (
@@ -46,6 +48,9 @@ async function Experiment({ params }: { params: PageProps<"/experiments/[id]">["
           }
         />
         <Suspense fallback={null}>
+          <Noise session={session} timeZone={session.recording_settings?.timezone ?? "Asia/Jerusalem"} />
+        </Suspense>
+        <Suspense fallback={null}>
           <GroupSiblings experiment={experiment} sessionId={session.id} />
         </Suspense>
         <GramushkaViewer sessionId={session.id} />
@@ -53,4 +58,10 @@ async function Experiment({ params }: { params: PageProps<"/experiments/[id]">["
       </main>
     </>
   );
+}
+
+// Whether the recording is noisy, from the app's GT file; nothing when it has no GT file.
+async function Noise({ session, timeZone }: { session: SessionRow; timeZone: string }) {
+  const noise = await sessionNoise(await currentExperiment(), session);
+  return noise ? <NoiseSection noise={noise} timeZone={timeZone} /> : null;
 }

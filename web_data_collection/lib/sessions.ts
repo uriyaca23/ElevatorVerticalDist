@@ -2,7 +2,9 @@ import "server-only";
 import { supabase } from "@/lib/clients/supabase";
 import type { Experiment } from "@/lib/experiments";
 import { GROUP_SOURCE, parseGroupId, type SessionGroup } from "@/lib/groups";
+import { summarizeNoise, type NoiseSummary } from "@/lib/noise";
 import { getReview, listReviews } from "@/lib/review";
+import { loadGt } from "@/lib/sensors";
 import type { SessionListItem, SessionRow } from "@/lib/types";
 
 // PostgREST answers at most 1000 rows per request; read whole tables in pages.
@@ -24,9 +26,9 @@ export async function listSessions(exp: Experiment): Promise<SessionListItem[]> 
     db.from(exp.sessions).select("*").order("start_time", { ascending: false }).order("id").range(from, to),
   );
   const [labels, reviews] = await Promise.all([labelSummaries(exp), listReviews(exp)]);
-  return data
-    .filter((s) => !reviews.get(s.id)?.deleted_at)
-    .map((s) => withSummary(s, labels.get(s.id), reviews.get(s.id)?.approved_at ?? null));
+  const kept = data.filter((s) => !reviews.get(s.id)?.deleted_at);
+  const noise = await Promise.all(kept.map((s) => sessionNoise(exp, s)));
+  return kept.map((s, i) => ({ ...withSummary(s, labels.get(s.id), reviews.get(s.id)?.approved_at ?? null), noise: noise[i] }));
 }
 
 /** A session that exists and has not been deleted in the web app, else null. */
@@ -75,7 +77,7 @@ export async function getSessionGroup(exp: Experiment, sessionId: number): Promi
 }
 
 function withSummary(s: SessionRow, labels: LabelSummary | undefined, approved_at: string | null): SessionListItem {
-  return { ...s, label_count: labels?.count ?? 0, group_id: labels?.group_id ?? null, approved_at };
+  return { ...s, label_count: labels?.count ?? 0, group_id: labels?.group_id ?? null, approved_at, noise: null };
 }
 
 // Before the labels migration is applied (or without the service key)
@@ -115,5 +117,26 @@ async function readAll<T>(
     const rows = data as T[];
     out.push(...rows);
     if (rows.length < PAGE) return out;
+  }
+}
+
+// A recording is immutable once uploaded, so its noise is read from the GT file once per
+// server process. Only sessions with a GT file (the newer app versions) cost a download.
+const noiseCache = new Map<string, NoiseSummary>();
+
+/** The session's noise from its GT file; null when it has none (or it can't be read): unknown. */
+export async function sessionNoise(exp: Experiment, s: SessionRow): Promise<NoiseSummary | null> {
+  if (!s.files?.gt) return null;
+  const key = `${exp.id}:${s.id}:${s.files.gt}`;
+  const hit = noiseCache.get(key);
+  if (hit) return hit;
+  try {
+    const gt = await loadGt(exp, s);
+    if (!gt) return null;
+    const n = summarizeNoise(gt);
+    noiseCache.set(key, n);
+    return n;
+  } catch {
+    return null;
   }
 }

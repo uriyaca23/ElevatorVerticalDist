@@ -15,6 +15,14 @@ describe("parseGtCsv", () => {
       { start_ms: Date.parse("2026-11-25T13:21:29.785Z"), end_ms: Date.parse("2026-11-25T13:21:31.260Z"), label: "outdoor" },
     ]);
   });
+  it("keeps the kind and the instant events of newer app versions", () => {
+    const gt = parseGtCsv(
+      '"start_timestamp","end_timestamp","label","kind"\n' +
+        '"2026-12-11T16:37:50.450+0200","2026-12-11T16:37:50.450+0200","taken_out_of_pocket","disturbance"\n',
+    );
+    const t = Date.parse("2026-12-11T14:37:50.450Z");
+    expect(gt).toEqual([{ start_ms: t, end_ms: t, label: "taken_out_of_pocket", kind: "disturbance" }]);
+  });
   it("rejects a file without the expected columns", () => {
     expect(() => parseGtCsv("a,b\n1,2")).toThrow(/start_timestamp/);
   });
