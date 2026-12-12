@@ -5,6 +5,7 @@ import { heightDiff } from "@/lib/barometer";
 import { SNR_DEFAULT_BETA, SNR_MIN_SEGMENT, SNR_SIGMA_DBHZ, snrChangepoints } from "@/lib/changepoint";
 import { formatClock, formatDateTime } from "@/lib/format";
 import type { GtInterval, Label, SensorPayload, SessionReview } from "@/lib/types";
+import { readJson } from "@/lib/readJson";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { GpsMap } from "./GpsMap";
 import { isNoise, noiseName } from "@/lib/noise";
@@ -51,7 +52,7 @@ export function ExperimentWorkspace({ sessionId, timeZone }: Props) {
   useEffect(() => {
     fetch(`/api/sessions/${sessionId}/sensors`)
       .then(async (r) => {
-        const body = await r.json();
+        const body = (await readJson(r)) as SensorPayload & { error?: string };
         if (!r.ok) throw new Error(body.error ?? r.statusText);
         setPayload(body);
       })
