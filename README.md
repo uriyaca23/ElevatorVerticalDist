@@ -13,6 +13,18 @@ which stage, and where to look for deeper context.
 > detected ride, predict the signed Δh (meters) with a calibrated 90 %
 > confidence interval.
 
+## Phase 3: kinematics estimator (merged from `main`)
+
+We have recently added a **Kinematics-Based Estimator** that uses velocity-domain S-curve template matching. This represents a significant upgrade over the previous ZUPT-integration approach:
+- **Sub-floor accuracy**: 0.15m median error on accepted rides.
+- **Robustness**: 10x SNR boost via velocity-domain optimization.
+- **Academic Grade**: Model-based confidence intervals (Cramer-Rao Bound).
+
+Code: `src/algorithms/kinematics_estimator.py` + `src/algorithms/scurve_model.py`
+(outside the `pyramidElevatorDist` package), evaluated by
+`scripts/run_kinematics_evaluation.py`.
+👉 **[READ THE KINEMATICS GUIDE HERE](docs/KINEMATICS_GUIDE.md)**
+
 ---
 
 ## Top-level layout

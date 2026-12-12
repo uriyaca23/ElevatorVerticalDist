@@ -83,3 +83,16 @@ docs/latex/figures/pipeline_amg/
 /moveToOtherPC
 move to other pc/
 /changes_2026-09-07_134300
+
+# From main (ac6778f): local datasets, scratch output, old figure dirs
+**/desktop.ini
+ADVIO/
+ADVIO_repo/
+datasets/
+tmp/
+example/
+metadata/
+evaluation_output/
+docs/figures_v4/
+docs/figures/
+docs/four_comparisons*
