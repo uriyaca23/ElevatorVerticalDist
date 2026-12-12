@@ -1,7 +1,7 @@
 import { deviceName, formatBytes, formatDateTime, formatDuration } from "@/lib/format";
 import type { SessionRow } from "@/lib/types";
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
+export function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="min-w-0">
       <dt className="text-xs uppercase tracking-wide text-neutral-500">{label}</dt>

@@ -4,15 +4,28 @@ import { useEffect, useRef, useState } from "react";
 
 interface State {
   url: string | null;
+  /** Where the PDF came from (lib/gramushka.ts): uploaded for this session, a shared plan, or the walk's plan. */
+  source?: "session" | "shared" | "walk" | null;
   uploadUrl: string | null;
   error?: string;
 }
+
+const SOURCE_TEXT = {
+  session: "PDF attached",
+  shared: "shared building plan",
+  walk: "the walk's building plan",
+} as const;
 
 export function GramushkaViewer({ sessionId }: { sessionId: number }) {
   const [state, setState] = useState<State | null>(null);
   const [progress, setProgress] = useState<number | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  // null: not chosen yet. A PDF of this session (or the legacy shared plan)
+  // opens by itself; the walk's building plan (5–25 MB) waits for a click.
+  const [userOpen, setUserOpen] = useState<boolean | null>(null);
+  const [opened, setOpened] = useState(false);
   const input = useRef<HTMLInputElement>(null);
+  const open = userOpen ?? Boolean(state?.url && state.source !== "walk");
 
   const refresh = () =>
     fetch(`/api/sessions/${sessionId}/gramushka`, { cache: "no-store" })
@@ -51,11 +64,24 @@ export function GramushkaViewer({ sessionId }: { sessionId: number }) {
   }
 
   return (
-    <details open={!!state?.url} className="group rounded-lg border border-neutral-200 bg-white p-4">
+    <details
+      open={open}
+      onToggle={(e) => {
+        const now = e.currentTarget.open;
+        if (now !== open) setUserOpen(now);
+        if (now) setOpened(true);
+      }}
+      className="group rounded-lg border border-neutral-200 bg-white p-4"
+    >
       <summary className="flex cursor-pointer list-none items-center gap-3">
         <span className="text-neutral-400 transition group-open:rotate-90">▶</span>
         <h2 className="font-semibold">Garamushka</h2>
-        {state && !state.error && <span className="text-sm text-neutral-500">{state.url ? "PDF attached" : "none yet"}</span>}
+        {state && !state.error && (
+          <span className="text-sm text-neutral-500">
+            {state.url ? SOURCE_TEXT[state.source ?? "session"] : "none yet"}
+            {state.url && !open && !opened && " · open to load"}
+          </span>
+        )}
         <input
           ref={input}
           type="file"
@@ -74,9 +100,14 @@ export function GramushkaViewer({ sessionId }: { sessionId: number }) {
               input.current?.click();
             }}
             disabled={progress != null}
+            title={
+              state.url && state.source && state.source !== "session"
+                ? "Upload a PDF for this recording only; it is shown instead of the building plan"
+                : undefined
+            }
             className="rounded-md border border-neutral-300 px-2.5 py-1 text-sm hover:bg-neutral-50 disabled:opacity-50"
           >
-            {state.url ? "Replace PDF" : "Upload PDF"}
+            {state.url && (state.source ?? "session") === "session" ? "Replace PDF" : "Upload PDF"}
           </button>
         )}
         {progress != null && <span className="text-sm text-neutral-500">Uploading… {Math.round(progress * 100)}%</span>}
@@ -88,7 +119,10 @@ export function GramushkaViewer({ sessionId }: { sessionId: number }) {
       {state && !state.error && !state.url && (
         <p className="text-sm text-neutral-500">No garamushka uploaded for this experiment yet.</p>
       )}
-      {state?.url && <iframe src={state.url} title="Garamushka" className="h-[70vh] w-full rounded border border-neutral-200" />}
+      {/* Mounted only once opened: an iframe loads its PDF even inside a closed <details>. */}
+      {state?.url && (open || opened) && (
+        <iframe src={state.url} title="Garamushka" className="h-[70vh] w-full rounded border border-neutral-200" />
+      )}
     </details>
   );
 }

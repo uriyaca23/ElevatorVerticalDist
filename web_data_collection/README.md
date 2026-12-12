@@ -15,6 +15,14 @@ ride intervals.
 - Sensor CSVs: Firebase Storage bucket `nahori-shaft`, read server-side with the admin SDK.
 - Labels: Supabase `public.shaft_labels` (`supabase/migrations/`).
 - Garamushka PDFs: `nahori-shaft/web-assets/gramushka/<session_id>.pdf`.
+- Walks (one walk recorded on several phones at once): Supabase `shaft_groups`,
+  `shaft_group_members`, `shaft_buildings`, `shaft_plans`, written by the research
+  repo's experiment-groups push (read in `lib/groups.ts`, grouped in `lib/walks.ts`).
+  The experiments list shows them as a tree and an experiment page shows its walk.
+  The Garamushka viewer falls back to the walk's building plan (collapsed until
+  opened) after the session's own PDF and the legacy shared plan; the walk card
+  names the PDF the floors come from and links to it
+  (`/api/sessions/<id>/gramushka?plan=walk`). Shaft only.
 - Predicted rides: `lib/barometer.ts`, a port of the Python pressure-filter
   segmenter, kept in parity by `tests/barometer.test.ts`.
 - GPS map + stay / movement: `lib/gpsStay.ts`, a port of the sibling repo

@@ -359,7 +359,7 @@ export function SensorCharts(props: Props) {
             const c = clip(xPos(g.start_ms), xPos(g.end_ms));
             if (!c) continue;
             ctx.fillStyle = colors.get(g.label)!;
-            ctx.fillRect(c[0], bbox.top + bbox.height - h, Math.max(1, c[1] - c[0]), h);
+            ctx.fillRect(c[0], bbox.top + bbox.height - h, Math.max(2 * devicePixelRatio, c[1] - c[0]), h);
           }
           ctx.globalAlpha = 1;
         }
@@ -636,7 +636,7 @@ export function SensorCharts(props: Props) {
                   const gtc = gtColors(gt.map((g) => g.label));
                   for (const g of gt) {
                     ctx.fillStyle = gtc.get(g.label)!;
-                    ctx.fillRect(x(g.start_ms), bbox.top + bbox.height * 0.5, Math.max(1, x(g.end_ms) - x(g.start_ms)), bbox.height * 0.2);
+                    ctx.fillRect(x(g.start_ms), bbox.top + bbox.height * 0.5, Math.max(2 * devicePixelRatio, x(g.end_ms) - x(g.start_ms)), bbox.height * 0.2);
                   }
                   for (const l of p.labels) {
                     ctx.fillStyle = TYPE_EDGE[l.type];

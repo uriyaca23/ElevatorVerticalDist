@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type L from "leaflet";
 import { formatDuration } from "@/lib/format";
 import { gtLabelsAt } from "@/lib/gt";
+import { isNoise } from "@/lib/noise";
 import type { SensorPayload, StaySegment } from "@/lib/types";
 import { GT_UNKNOWN, INK, INK_MUTED, STAY_COLOR, STAY_LABEL, gtColors } from "./gnssStyle";
 
@@ -67,7 +68,8 @@ export function GpsMap({ payload, timeZone, view, cursorRef, onZoomTo }: Props) 
   } | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
   const { gps, stays, t0_ms: t0 } = payload;
-  const gt = payload.gt;
+  // Indoor / outdoor only: a noise event is an instant, not a place.
+  const gt = useMemo(() => payload.gt?.filter((r) => !isNoise(r)) ?? null, [payload.gt]);
   const [mode, setMode] = useState<ColorMode>(gt ? "gt" : "stay");
   const modeRef = useRef(mode);
   const [fix, setFix] = useState<number | null>(null);

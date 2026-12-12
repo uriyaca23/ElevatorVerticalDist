@@ -27,6 +27,10 @@ Steps (each can be run again; done groups are skipped unless --redo):
     save-building FILE             store a building JSON (the agents' output)
     save-extraction FILE           store a plan's floors JSON (--building B)
     runlog                         the run log's last lines
+    push                           WRITES TO THE CLOUD: every walk, building, plan PDF
+                                   and its floors to Supabase / Firebase (the Shaft Lab
+                                   web app's shaft_groups tables); updates rows already
+                                   there. The GT goes separately (the UI's Push).
 
 --group G / --site S / --building B limit a step to those groups.
 """
@@ -140,6 +144,10 @@ def main(argv: list[str] | None = None) -> int:
         with open(args.file, encoding="utf-8") as f:
             extraction = pipeline.saveExtractionJson(json.load(f), args.building)
         print(f"stored {len(extraction.floors)} floors of {extraction.pdf}")
+    elif args.step == "push":
+        from .push import pushAll
+        counts = pushAll(records, store.allBuildings())
+        print(json.dumps(counts))
     elif args.step == "runlog":
         for line in store.readRunLog()[-args.tail:]:
             print(json.dumps(line, ensure_ascii=False))

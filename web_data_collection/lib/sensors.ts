@@ -52,15 +52,25 @@ export function parseGtCsv(text: string): GtInterval[] {
   if (!lines.length) return [];
   const header = lines[0].split(",").map((h) => h.replace(/"/g, "").trim());
   const [s, e, l] = ["start_timestamp", "end_timestamp", "label"].map((c) => header.indexOf(c));
+  const k = header.indexOf("kind"); // newer app versions only
   if (s < 0 || e < 0 || l < 0) throw new Error(`expected columns start_timestamp,end_timestamp,label; got ${header.join(",")}`);
   const out: GtInterval[] = [];
   for (const line of lines.slice(1)) {
     const f = line.split(",").map((v) => v.replace(/"/g, "").trim());
     const start_ms = parseTimestamp(f[s]);
     const end_ms = parseTimestamp(f[e]);
-    if (Number.isFinite(start_ms) && Number.isFinite(end_ms) && end_ms > start_ms) out.push({ start_ms, end_ms, label: f[l] ?? "" });
+    // end == start is an instant event (the app logs "taken out of pocket" etc. as points).
+    if (Number.isFinite(start_ms) && Number.isFinite(end_ms) && end_ms >= start_ms) {
+      out.push({ start_ms, end_ms, label: f[l] ?? "", ...(k >= 0 && f[k] ? { kind: f[k] } : {}) });
+    }
   }
   return out.sort((a, b) => a.start_ms - b.start_ms);
+}
+
+/** The session's GT file, parsed; null when it has none. */
+export async function loadGt(exp: Experiment, session: SessionRow): Promise<GtInterval[] | null> {
+  const path = session.files?.gt;
+  return path ? parseGtCsv(await download(exp.bucket, path)) : null;
 }
 
 async function download(bucketName: string, path: string): Promise<string> {
