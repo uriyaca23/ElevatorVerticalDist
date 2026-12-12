@@ -20,3 +20,5 @@ export function supabase(): SupabaseClient {
 export function canWriteLabels(): boolean {
   return Boolean(process.env.SUPABASE_SERVICE_ROLE_KEY);
 }
+
+export { PAGE_ROWS, selectAll } from "@/lib/paging";

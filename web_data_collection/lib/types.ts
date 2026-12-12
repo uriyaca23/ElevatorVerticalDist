@@ -56,8 +56,6 @@ export interface SessionReview {
 export interface SessionListItem extends SessionRow {
   label_count: number;
   approved_at: string | null;
-  /** Experiment group (one walk on several phones) from the GT label descriptions (lib/groups.ts). */
-  group_id: string | null;
   /** From the app's GT file; null when the session has none (noise unknown). */
   noise: NoiseSummary | null;
 }

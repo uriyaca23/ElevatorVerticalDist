@@ -10,6 +10,17 @@ export interface Experiment {
   sessions: string;
   labels: string;
   review: string;
+  /** The walk ("experiment group") tables, written by the research repo
+   * (supabase/migrations/20261208120000_shaft_groups.sql). Experiments
+   * without them show no walk UI. */
+  walks?: WalkTables;
+}
+
+export interface WalkTables {
+  groups: string;
+  members: string;
+  buildings: string;
+  plans: string;
 }
 
 export const EXPERIMENTS = {
@@ -20,6 +31,12 @@ export const EXPERIMENTS = {
     sessions: "shaft_sessions",
     labels: "shaft_labels",
     review: "shaft_session_review",
+    walks: {
+      groups: "shaft_groups",
+      members: "shaft_group_members",
+      buildings: "shaft_buildings",
+      plans: "shaft_plans",
+    },
   },
   hohmat: {
     id: "hohmat",

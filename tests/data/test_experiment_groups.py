@@ -194,6 +194,32 @@ def test_the_phones_rides_line_up_across_clock_offsets():
     assert start == pytest.approx(T0 + 60_000 - 1500, abs=200)
 
 
+def test_a_clock_off_by_more_than_half_a_ride_still_lines_up():
+    # 13 s off: no ride overlaps its reference ride by half until shifted
+    found = {11: _phone(0), 12: _phone(0), 13: _phone(13_000)}
+    line = gtm.lineUp(found)
+    assert line.offsets[13] == 13_000
+    assert [len(c.rides) for c in line.clusters] == [3, 3, 3] and not line.dropped
+    # evenly spaced rides: the shift that matches them all wins, not a
+    # neighbour's that matches all but one
+    even = [PhoneRide(T0 + k * 20_000, T0 + k * 20_000 + 8000, "down", -3.0) for k in range(6)]
+    late = [PhoneRide(r.start_ms + 13_000, r.end_ms + 13_000, "down", -3.0) for r in even]
+    assert gtm.lineUp({11: even, 12: late}).offsets[12] == 13_000
+
+
+def test_a_ride_its_recording_started_during_is_not_in_its_gt():
+    group = _group3()
+    late = group.members[2].model_copy(update={"start_ms": T0 + 25_000})   # mid first ride
+    group = group.model_copy(update={"members": [*group.members[:2], late]})
+    found = {11: _phone(0), 12: _phone(0), 13: _phone(0, skip=(0,))}
+    summary, frames = gtm.buildGt(group, {11: _barometer(), 12: _barometer(), 13: _barometer()},
+                                  floors=FLOORS, startFloor="Ground Floor", line=gtm.lineUp(found))
+    assert len(summary.rides) == 3 and "13" not in summary.rides[0].intervals
+    assert len(frames[11]) == 3 and frames[13]["type"].tolist() == ["up", "down"]
+    assert any("not in 13's GT, its recording started during the ride" in d
+               for d in summary.dropped)
+
+
 def test_the_gt_walks_the_floors_and_goes_to_every_phone():
     group = _group3()
     found = {11: _phone(0), 12: _phone(2000), 13: _phone(-1500, skip=(1,))}
@@ -530,3 +556,77 @@ def test_saving_a_building_merges_and_passes_its_statuses_on():
     assert b.status == {"locate": "done", "plan": "manual"} and b.lat == 32.19
     assert store.loadGroup(new).status["plan"] == "manual"
     assert store.loadGroup(old).status["locate"] == "done"      # placed at its building
+
+
+# --------------------------------------------------------------------------
+# push (to the web app's tables)
+# --------------------------------------------------------------------------
+
+def test_push_sends_the_walks_buildings_plans_and_floors():
+    import json
+
+    from pyramidElevatorApp.data.experimentGroups import push
+    from pyramidElevatorApp.data.uiData.gramushka import Extraction, saveExtraction
+
+    plan1, plan2 = (f"buildings/bs-test-1/plans/bs-test-1-{k}.pdf" for k in (1, 2))
+    inBucket = "web-assets/gramushka/buildings/old-lab.pdf"     # an old experiment's plan
+    saveExtraction(Extraction(pdf=plan1, floors=FLOORS))
+    group = _group3()
+    split = group.members[2].model_copy(update={"id": 14})    # one recording, two rows
+    group = group.model_copy(update={"members": [*group.members, split]})
+    record = store.GroupRecord(
+        group=group, building="bs-test-1", status={"gt": "done"}, flags=["start_floor_best"],
+        location=store.Location(position=store.Position(lat=31.25, lon=34.79, source="gps_entry"),
+                                started_outdoors=True, site="s1"),
+        temperature=store.Temperature(value_c=21.0, source="Open-Meteo"),
+        gt=store.GtSummary(plan=plan1, temperature_c=23.0, start_floor="Ground Floor",
+                           start_floor_source="given", reference=11,
+                           offsets_ms={"11": 0, "12": 2000}))
+    building = store.Building(id="bs-test-1", name="Test 1", plans=[plan1, plan2, inBucket],
+                              plan=plan1, status={"plan": "done"})
+    upserts, uploads, deletes = {}, [], []
+    counts = push.pushAll([record], [building],
+                          upsert=lambda key, rows, conflict: upserts.__setitem__(key, (rows, conflict)),
+                          upload=lambda path, data, kind: uploads.append(path) or "uploaded",
+                          delete=lambda key, column, keep: deletes.append((key, column, keep)),
+                          readPdf=lambda key: b"%PDF-1.4", log=lambda line: None)
+    # rows of an earlier push that are gone now: members first, buildings last
+    assert [(k, c) for k, c, _ in deletes] == [("GROUP_MEMBERS_TABLE", "session_id"),
+                                                ("GROUPS_TABLE", "id"), ("PLANS_TABLE", "path"),
+                                                ("BUILDINGS_TABLE", "id")]
+    assert deletes[0][2] == [11, 12, 13, 14] and deletes[1][2] == ["gx"]
+    assert uploads == ["web-assets/gramushka/buildings/bs-test-1-1.pdf",
+                       "web-assets/gramushka/buildings/bs-test-1-2.pdf"]
+    # each table after the one it refers to
+    assert list(upserts) == ["BUILDINGS_TABLE", "PLANS_TABLE", "GROUPS_TABLE", "GROUP_MEMBERS_TABLE"]
+    assert counts["uploaded"] == 2 and counts["GROUP_MEMBERS_TABLE"] == 4
+    plans = upserts["PLANS_TABLE"][0]
+    assert [p["used"] for p in plans] == [True, False, False]
+    assert plans[2]["path"] == inBucket                    # kept, not uploaded again
+    assert plans[0]["floors"][0] == {"name": "Basement", "elevation_m": -3.0, "page": None, "note": ""}
+    assert plans[1]["floors"] is None
+    walk = upserts["GROUPS_TABLE"][0][0]
+    assert walk["plan_path"] == "web-assets/gramushka/buildings/bs-test-1-1.pdf"
+    assert (walk["temperature_c"], walk["weather_c"]) == (23.0, 21.0)
+    assert (walk["lat"], walk["started_outdoors"], walk["gt_status"]) == (31.25, True, "done")
+    assert walk["flags"] == ["start_floor_best"] and walk["data"]["group"]["id"] == "gx"
+    assert walk["ride_count"] == 0
+    members = {m["session_id"]: m for m in upserts["GROUP_MEMBERS_TABLE"][0]}
+    assert members[11]["is_reference"] and not members[12]["is_reference"]
+    assert (members[12]["clock_offset_ms"], members[13]["clock_offset_ms"]) == (2000, None)
+    assert (members[13]["duplicate_of"], members[14]["duplicate_of"], members[11]["duplicate_of"]) \
+        == (14, 13, None)
+    json.dumps({k: v[0] for k, v in upserts.items()})          # what goes over the wire
+
+
+def test_a_split_upload_row_takes_its_twins_clock_and_agree_never_tops_phones():
+    group = _group3()
+    twin = group.members[1].model_copy(update={"id": 14, "has_barometer": False})   # 12's twin
+    group = group.model_copy(update={"members": [*group.members, twin]})
+    barometers = {11: _barometer(), 12: _barometer(2000), 13: _barometer(0)}
+    line = gtm.lineUp({11: _phone(0), 12: _phone(2000), 13: _phone(0, skip=(0,))})
+    summary, frames = gtm.buildGt(group, barometers, floors=None, startFloor=None, line=line)
+    assert summary.offsets_ms["14"] == summary.offsets_ms["12"] == 2000
+    assert frames[14]["start_ms"].tolist() == frames[12]["start_ms"].tolist()
+    assert all(r.agree <= r.phones for r in summary.rides)
+    assert summary.rides[0].phones == 3          # 13's barometer gives the first ride's height too

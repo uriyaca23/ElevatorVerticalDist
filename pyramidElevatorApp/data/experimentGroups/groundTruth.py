@@ -6,7 +6,9 @@ building's floors.
    under :data:`MIN_RIDE_M` or whose height has the wrong sign are dropped.
 2. The phones' clocks are lined up on the phone with the most rides (the
    *reference*): a phone's offset is the median shift of its rides against
-   the reference's (ignored above :data:`MAX_OFFSET_MS`).
+   the reference's, at the shift (up to :data:`MAX_OFFSET_MS`) that lines
+   up the most of them, so a clock off by more than half a ride still
+   lines up.
 3. Rides of different phones overlapping by :data:`MATCH_OVERLAP` of the
    shorter are one ride; a ride needs 2 phones (1 in a one-phone group).
    A "ride" the phones' GPS saw outdoors (:func:`dropOutdoorRides`: accurate fixes that move, or
@@ -25,7 +27,8 @@ building's floors.
    the phones' median barometer change at the temperature, as does every
    ride without floors (or a start floor).
 5. Every recording of the group gets the rides: its own interval when its
-   barometer found the ride, else the consensus shifted to its clock.
+   barometer found the ride, else the consensus shifted to its clock. A
+   ride the recording started or stopped during is left out of its GT.
 
 :func:`chooseStartFloor` picks the start floor: one given by hand, the old
 experiments' typed one, where the previous walk in the building ended
@@ -56,6 +59,7 @@ from .store import GtRide, GtSummary, now
 
 __all__ = [
     "MIN_RIDE_M", "MATCH_OVERLAP", "MAX_OFFSET_MS", "ENTRANCE_WITHIN_M", "LABELED_BY",
+    "RECORDING_EDGE_MS",
     "RIDE_GPS_ACCURATE_M", "RIDE_GPS_FIXES", "RIDE_MOVED_M", "RIDE_AWAY_M",
     "TEMPERATURE_RANGE_C", "TEMPERATURE_STEP_C",
     "PhoneRide", "LineUp", "phoneRides", "lineUp", "dropOutdoorRides", "dropListedRides",
@@ -101,6 +105,9 @@ RIDE_MOVED_M = 25.0
 RIDE_AWAY_M = 150.0
 #: ``labeled_by`` / the description's source.
 LABELED_BY = "experiment-groups"
+#: A recording's GT has only the rides inside it, give or take this much: a
+#: ride its recording started or stopped during is left out of its GT.
+RECORDING_EDGE_MS = 1_000
 
 
 @dataclass(frozen=True)
@@ -175,6 +182,40 @@ def _share(a0: float, a1: float, b0: float, b1: float) -> float:
     return (min(a1, b1) - max(a0, b0)) / shorter if shorter > 0 else 0.0
 
 
+def _clockMatches(rides: list[PhoneRide], refRides: list[PhoneRide],
+                  shift: float) -> list[float]:
+    """The rides that match a reference ride once moved back by ``shift``
+    (same direction, overlapping by :data:`MATCH_OVERLAP`, about as long: a
+    merged ride, twice as long, says nothing about the clock), as their
+    clock differences from it."""
+    diffs = []
+    for r in rides:
+        s0, s1 = r.start_ms - shift, r.end_ms - shift
+        best = max(refRides, key=lambda q: _share(s0, s1, q.start_ms, q.end_ms))
+        longer = max(r.end_ms - r.start_ms, best.end_ms - best.start_ms)
+        if (best.direction == r.direction
+                and _share(s0, s1, best.start_ms, best.end_ms) >= MATCH_OVERLAP
+                and abs((r.end_ms - r.start_ms) - (best.end_ms - best.start_ms))
+                <= SAME_DURATION * longer):
+            diffs.append(((r.start_ms - best.start_ms) + (r.end_ms - best.end_ms)) / 2.0)
+    return diffs
+
+
+def _clockOffset(rides: list[PhoneRide], refRides: list[PhoneRide]) -> int:
+    """A phone's clock minus the reference phone's (ms): of the shifts up to
+    :data:`MAX_OFFSET_MS` that line one of its rides up with a reference
+    ride, the one that matches the most rides (the smallest on a tie), then
+    the median of those rides' differences. A clock off by more than half a
+    ride still lines up; 0 when nothing matches."""
+    candidates = {0.0} | {r.start_ms - q.start_ms for r in rides for q in refRides
+                          if r.direction == q.direction
+                          and abs(r.start_ms - q.start_ms) <= MAX_OFFSET_MS}
+    shift = max(candidates, key=lambda s: (len(_clockMatches(rides, refRides, s)), -abs(s)))
+    diffs = _clockMatches(rides, refRides, shift)
+    offset = int(round(float(np.median(diffs)))) if diffs else 0
+    return offset if abs(offset) <= MAX_OFFSET_MS else 0
+
+
 def lineUp(found: dict[int, list[PhoneRide]], phones: int | None = None,
            barometers: dict[int, pd.DataFrame | None] | None = None) -> LineUp | None:
     """Steps 2 and 3 of the module doc; ``None`` when no phone found a ride.
@@ -192,18 +233,7 @@ def lineUp(found: dict[int, list[PhoneRide]], phones: int | None = None,
     for eid, rs in found.items():
         if eid == reference:
             continue
-        diffs = []
-        for r in rs:
-            best = max(refRides, key=lambda q: _share(r.start_ms, r.end_ms, q.start_ms, q.end_ms))
-            longer = max(r.end_ms - r.start_ms, best.end_ms - best.start_ms)
-            if (best.direction == r.direction
-                    and _share(r.start_ms, r.end_ms, best.start_ms, best.end_ms) >= MATCH_OVERLAP
-                    # a merged ride (twice as long) says nothing about the clock
-                    and abs((r.end_ms - r.start_ms) - (best.end_ms - best.start_ms))
-                    <= SAME_DURATION * longer):
-                diffs.append(((r.start_ms - best.start_ms) + (r.end_ms - best.end_ms)) / 2.0)
-        offset = int(round(float(np.median(diffs)))) if diffs else 0
-        offsets[eid] = offset if abs(offset) <= MAX_OFFSET_MS else 0
+        offsets[eid] = _clockOffset(rs, refRides)
 
     items = sorted(((r.start_ms - offsets[eid], r.end_ms - offsets[eid], eid, r)
                     for eid, rs in found.items() for r in rs), key=lambda x: (x[0], x[2]))
@@ -576,6 +606,21 @@ def chooseStartFloor(floors: list[Floor] | None, *, given: str | None = None,
     return (floor.name, "entrance (assumed)") if floor else (None, "unknown")
 
 
+def _twinOffsets(group: ExperimentGroup, line: LineUp) -> None:
+    """A recording uploaded as two rows (the same phone, the same start and
+    end to the millisecond, its files split between them) has one clock: a
+    row with no offset of its own (no barometer, or none read) takes its
+    twin's, so its GT is on its own clock, not the reference phone's."""
+    for m in group.members:
+        if m.id in line.offsets:
+            continue
+        twin = next((o for o in group.members if o.id != m.id and o.id in line.offsets
+                     and (o.device, o.start_ms, o.end_ms) == (m.device, m.start_ms, m.end_ms)),
+                    None)
+        if twin is not None:
+            line.offsets[m.id] = line.offsets[twin.id]
+
+
 def _vote(values: list[float]) -> tuple[float, int]:
     counts = Counter(round(v, 2) for v in values)
     top = max(counts.values())
@@ -602,6 +647,7 @@ def buildGt(group: ExperimentGroup, barometers: dict[int, pd.DataFrame | None], 
         summary.notes.append("no phone's barometer found a ride")
         return summary, {m.id: _frame([]) for m in group.members}
     summary.dropped.extend(line.dropped)
+    _twinOffsets(group, line)
     summary.reference = line.reference
     summary.offsets_ms = {str(k): int(v) for k, v in line.offsets.items()}
     walks, gapsWalked = _bestWalks(line, barometers, floors, startFloor, temperatureC)
@@ -635,7 +681,9 @@ def buildGt(group: ExperimentGroup, barometers: dict[int, pd.DataFrame | None], 
         else:
             heights = [s.barometer_m for s in steps.values() if s.barometer_m is not None]
             heights = heights or [r.height_m for r in cluster.rides.values()]
-            height, agree = round(float(np.median(heights)), 2), len(heights)
+            height = round(float(np.median(heights)), 2)
+            near = max(CONFIRM_M, CONFIRM_SHARE * abs(height))
+            agree = sum(abs(h - height) <= near for h in heights)
             fromFloor = toFloor = ""
             snap, flagged, match = None, False, False
         when = pd.Timestamp(cluster.start, unit="ms", tz="UTC").tz_convert("Asia/Jerusalem")
@@ -651,12 +699,17 @@ def buildGt(group: ExperimentGroup, barometers: dict[int, pd.DataFrame | None], 
         intervals = {}
         for m in group.members:
             start, end = line.interval(cluster, m.id)
-            if end > m.start_ms and start < m.end_ms:
+            if start >= m.start_ms - RECORDING_EDGE_MS and end <= m.end_ms + RECORDING_EDGE_MS:
                 intervals[str(m.id)] = [int(round(start)), int(round(end))]
+            elif end > m.start_ms and start < m.end_ms:
+                cut = "started" if start < m.start_ms else "stopped"
+                summary.dropped.append(f"{when:%H:%M:%S} {direction} {height:+.2f} m: not in "
+                                       f"{m.id}'s GT, its recording {cut} during the ride")
         kept.append((cluster, GtRide(
             start_ms=int(round(cluster.start)), end_ms=int(round(cluster.end)),
             direction=direction, height_m=float(height), from_floor=fromFloor,
-            to_floor=toFloor, phones=cluster.seen, agree=int(agree),
+            # a phone whose barometer gives the ride's height saw it (as in _confirm)
+            to_floor=toFloor, phones=max(cluster.seen, int(agree)), agree=int(agree),
             snap_m=None if snap is None else round(snap, 2), floor_match=bool(match),
             flagged=bool(flagged), intervals=intervals)))
     summary.rides = [r for _, r in kept]

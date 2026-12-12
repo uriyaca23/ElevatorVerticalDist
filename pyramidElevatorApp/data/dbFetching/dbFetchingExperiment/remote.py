@@ -35,7 +35,7 @@ __all__ = [
     "RemoteFetchError",
     "fetchExperiments", "fetchGt", "fetchSensors", "fetchGps", "fetchNmea",
     "fetchGramushka", "gramushkaPaths", "gramushkaName", "GRAMUSHKA_PREFIX",
-    "pushGt",
+    "pushGt", "upsertRows", "deleteRowsNotIn", "uploadFile",
     "parseSensorCsv", "parseGpsCsv", "parseNmea",
     "SENSORS", "SENSOR_FILES", "JSON_COLUMNS", "GT_COLUMNS",
 ]
@@ -83,7 +83,10 @@ KEY_ENV = {
 }
 #: The Supabase tables (``config.py`` may name others).
 TABLES = {"SESSIONS_TABLE": "shaft_sessions", "LABELS_TABLE": "shaft_labels",
-          "REVIEW_TABLE": "shaft_session_review"}
+          "REVIEW_TABLE": "shaft_session_review",
+          # the experiment groups (web_data_collection/supabase/migrations/*_shaft_groups.sql)
+          "GROUPS_TABLE": "shaft_groups", "GROUP_MEMBERS_TABLE": "shaft_group_members",
+          "BUILDINGS_TABLE": "shaft_buildings", "PLANS_TABLE": "shaft_plans"}
 
 
 def _key(name: str) -> Any:
@@ -185,14 +188,35 @@ def _jsonText(value: Any) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
+def upsertRows(tableKey: str, rows: Sequence[Mapping[str, Any]], onConflict: str,
+               chunk: int = 500) -> None:
+    """Insert ``rows`` into the table :data:`TABLES` names ``tableKey``, or
+    update the row with the same ``onConflict`` column(s): every row needs
+    the same keys."""
+    for i in range(0, len(rows), chunk):
+        _request("POST", _key(tableKey), params={"on_conflict": onConflict},
+                 json=list(rows[i:i + chunk]),
+                 prefer="resolution=merge-duplicates,return=minimal")
+
+
+def deleteRowsNotIn(tableKey: str, column: str, keep: Sequence[Any]) -> None:
+    """Delete the rows of the table :data:`TABLES` names ``tableKey`` whose
+    ``column`` is not one of ``keep`` (rows left from an earlier push).
+    Refuses an empty ``keep``: that would empty the table."""
+    if not keep:
+        raise ValueError(f"deleteRowsNotIn({tableKey!r}): nothing to keep; refusing to empty it")
+    quoted = ",".join('"' + str(v).replace('\\', '\\\\').replace('"', '\\"') + '"' for v in keep)
+    _request("DELETE", _key(tableKey), params={column: f"not.in.({quoted})"})
+
+
 def _request(method: str, table: str, *, params: Mapping[str, Any] | None = None,
-             json: Any = None) -> None:
+             json: Any = None, prefer: str = "return=minimal") -> None:
     """One PostgREST write (``DELETE`` / ``POST``) that returns nothing."""
     import requests
 
     headers = {"apikey": _key("SUPABASE_KEY"),
                "Authorization": f"Bearer {_key('SUPABASE_KEY')}",
-               "Prefer": "return=minimal"}
+               "Prefer": prefer}
     try:
         r = requests.request(method, f"{_key('SUPABASE_URL')}/rest/v1/{table}",
                              headers=headers, params=params or {}, json=json,
@@ -333,6 +357,32 @@ def _sensorText(metadata: Mapping[str, Any], sensor: str) -> str | None:
         raise RemoteFetchError(f"Firebase gs://{_key('FIREBASE_BUCKET')}/{path}: "
                                f"{type(e).__name__}: {e}") from None
     return data.decode("utf-8-sig")
+
+
+def uploadFile(path: str, data: bytes, contentType: str) -> str:
+    """Put ``data`` at ``path`` in the bucket: ``"uploaded"``, or
+    ``"exists"`` when the same bytes are already there. A different file at
+    ``path`` is never overwritten (:class:`RemoteFetchError`)."""
+    import hashlib
+    import base64
+
+    try:
+        blob = _storageClient().bucket(_key("FIREBASE_BUCKET")).blob(path)
+        if blob.exists():
+            blob.reload()
+            md5 = base64.b64encode(hashlib.md5(data).digest()).decode()
+            if blob.md5_hash == md5:
+                return "exists"
+            raise RemoteFetchError(f"Firebase gs://{_key('FIREBASE_BUCKET')}/{path}: "
+                                   f"a different file is already there; not overwritten")
+        blob.chunk_size = 8 * 1024 * 1024        # a resumable upload, 8 MB at a time
+        blob.upload_from_string(data, content_type=contentType, timeout=600)
+    except RemoteFetchError:
+        raise
+    except Exception as e:  # google.api_core errors, network errors
+        raise RemoteFetchError(f"Firebase gs://{_key('FIREBASE_BUCKET')}/{path}: "
+                               f"{type(e).__name__}: {e}") from None
+    return "uploaded"
 
 
 @lru_cache(maxsize=1)

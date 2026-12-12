@@ -1,5 +1,5 @@
 import "server-only";
-import { supabase } from "@/lib/clients/supabase";
+import { selectAll, supabase } from "@/lib/clients/supabase";
 import type { Experiment } from "@/lib/experiments";
 import type { SessionReview } from "@/lib/types";
 
@@ -11,9 +11,17 @@ const EMPTY: SessionReview = { approved_at: null, approved_by: null, deleted_at:
 // which supabase-js would otherwise retry with backoff for 10–30 s.
 export async function listReviews(exp: Experiment): Promise<Map<number, SessionReview>> {
   const out = new Map<number, SessionReview>();
-  const { data, error } = await supabase().from(exp.review).select("session_id,approved_at,approved_by,deleted_at").retry(false);
-  if (error) return out;
-  for (const { session_id, ...r } of data as (SessionReview & { session_id: number })[]) out.set(session_id, r);
+  const db = supabase();
+  const rows = await selectAll<SessionReview & { session_id: number }>((from, to) =>
+    db
+      .from(exp.review)
+      .select("session_id,approved_at,approved_by,deleted_at", { count: "exact" })
+      .order("session_id")
+      .range(from, to)
+      .retry(false),
+  ).catch(() => null);
+  if (!rows) return out;
+  for (const { session_id, ...r } of rows) out.set(session_id, r);
   return out;
 }
 
