@@ -84,7 +84,7 @@ KEY_ENV = {
 #: The Supabase tables (``config.py`` may name others).
 TABLES = {"SESSIONS_TABLE": "shaft_sessions", "LABELS_TABLE": "shaft_labels",
           "REVIEW_TABLE": "shaft_session_review",
-          # the experiment groups (web_data_collection/supabase/migrations/*_shaft_groups.sql)
+          # the experiment groups (experimentGroups/sql/*_shaft_groups.sql)
           "GROUPS_TABLE": "shaft_groups", "GROUP_MEMBERS_TABLE": "shaft_group_members",
           "BUILDINGS_TABLE": "shaft_buildings", "PLANS_TABLE": "shaft_plans"}
 

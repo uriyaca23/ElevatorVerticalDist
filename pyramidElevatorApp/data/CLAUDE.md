@@ -55,7 +55,7 @@ git-ignored also keeps it out of the wheel. Only without it (an installed
 package) does `remote.py` read `ELEVATOR_SUPABASE_URL`,
 `ELEVATOR_SUPABASE_KEY`, `ELEVATOR_FIREBASE_BUCKET` and
 `ELEVATOR_FIREBASE_SERVICE_ACCOUNT` (JSON or a path to it). The same keys are in
-`web_data_collection/.env.local`.
+the Kepler Data Collection site's `.env.local` (Skydex repo, `keplerDataCollection/`).
 
 ## `uiData/` — the UI's data (what `pyramidElevatorApp/ui` shows)
 

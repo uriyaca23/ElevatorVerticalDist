@@ -35,7 +35,6 @@ ElevatorVerticalDist/
 ├── pyramidElevatorApp/       # the app on top of it: the data layer + the Dash UI (same wheel)
 ├── src/                      # repo only: the evaluation harnesses
 ├── tests/                    # pytest suite (tests/package/ = synthetic, package-only)
-├── web_data_collection/      # Shaft Lab: Next.js (Vercel) app to browse/label Skydex recordings (see web_data_collection/README.md)
 ├── docs/                     # LaTeX report + figures + reference PDFs
 ├── papers/                   # reference papers (elevator motion profiles, etc.)
 ├── pyproject.toml            # packaging config (+ the [all] / [gps] extras) + uv groups

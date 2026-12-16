@@ -1,7 +1,9 @@
-"""Push the experiment groups to the cloud, for the Shaft Lab web app: the
-walks, which walk each recording is in, the buildings, their plan PDFs and
-the floors read off them. The tables are
-``web_data_collection/supabase/migrations/20261208120000_shaft_groups.sql``;
+"""Push the experiment groups to the cloud: the walks, which walk each
+recording is in, the buildings, their plan PDFs and the floors read off them.
+The tables are ``sql/20261208120000_shaft_groups.sql`` (next to this file).
+Shaft Lab, the website that read them, moved to the Skydex repo as Kepler
+Data Collection; since 2026-12-16 it reads its own ``walks`` /
+``walk_sessions`` / ``buildings`` / ``building_plans`` instead;
 the plan PDFs go to the bucket's gramushka folder
 (``web-assets/gramushka/buildings/<file>.pdf``). Each table keeps a few
 columns to query by and the whole local record in ``data``. Run again, it

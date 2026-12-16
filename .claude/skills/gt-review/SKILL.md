@@ -27,8 +27,8 @@ that the orchestrator applies (`skip-ride` / `split-ride`, see the end).
 
 ## Setup (once per machine)
 
-- Keys: `web_data_collection/.env.local` (read by the git-ignored
-  `pyramidElevatorApp/data/dbFetching/dbFetchingExperiment/config.py`).
+- Keys: the git-ignored
+  `pyramidElevatorApp/data/dbFetching/dbFetchingExperiment/config.py`.
 - Environment: `uv sync` (needs the sibling `../gps_stay` checkout).
 - Data: sensors are cached in `pyramidElevatorApp/data/localData/`.
 - GT: since 2026-12-08 the experiment-groups GT of every recording is in
