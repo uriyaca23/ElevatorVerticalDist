@@ -80,7 +80,7 @@ Ground truth comes from the barometer when the phone has one (PRS sensor →
 ISA altitude → labelled ride intervals). Experiments without a barometer
 use hand-labelled intervals. The experiments live in Supabase
 (`shaft_sessions`, GT rides in `shaft_labels`) and the Firebase bucket
-`nahori-shaft`; `pyramidElevatorApp/data/dbFetching/dbFetchingExperiment/` fetches them and
+`kepler-data-collection-skydex`; `pyramidElevatorApp/data/dbFetching/dbFetchingExperiment/` fetches them and
 caches them in `pyramidElevatorApp/data/localData/` (see
 `pyramidElevatorApp/data/CLAUDE.md`). The evaluation harnesses read the
 experiments through `src/evaluation/experiments.py`, an adapter on

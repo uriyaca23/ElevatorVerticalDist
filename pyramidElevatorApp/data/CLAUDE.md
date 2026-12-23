@@ -8,7 +8,7 @@
   `shaft_session_review` (web-app approval / soft-delete). The old lab
   experiments were imported there too (`recording_settings.source ==
   "legacy_import"`, with their old `exp_name`).
-- **Firebase Storage**, bucket `nahori-shaft`: the sensor files.
+- **Firebase Storage**, bucket `kepler-data-collection-skydex`: the sensor files.
 
 ## `dbFetching/` — where the data comes from
 

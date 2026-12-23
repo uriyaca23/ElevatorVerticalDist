@@ -214,7 +214,7 @@ dbFetchProd`). `sensorData.py` holds `SensorData`, which both use.
 What the experiment screens read: the UI is a visualizer there (see,
 analyse, edit the GT). The experiments live in Supabase (`shaft_sessions`,
 GT in `shaft_labels`) and their sensor files in the Firebase bucket
-`nahori-shaft`.
+`kepler-data-collection-skydex`.
 
 - **`remote.py`** — fetch from Supabase / Firebase (no caching):
   `fetchExperiments`, `fetchGt`, `fetchSensors` (accelerometer, gyroscope,
